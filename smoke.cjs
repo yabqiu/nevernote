@@ -352,6 +352,20 @@ const { chromium } = require('playwright'),
     assert.equal(await p.locator('#edit pre').count(),1);
     assert.equal(await p.textContent('#edit pre code.language-python'),'def test():\n    return 1 < 2');
     assert.match(await p.innerText('#edit'),/Before/);
+    await p.evaluate(() => Object.defineProperty(navigator, 'clipboard', {
+      configurable:true, value:{writeText: async text => { window.copiedCode = text; }}
+    }));
+    await p.hover('#title');
+    assert(await p.isHidden('#copyCode'));
+    await p.hover('#edit pre code.language-python');
+    const beforeCopy = await p.innerHTML('#edit');
+    await p.click('#copyCode');
+    assert.equal(await p.evaluate(()=>window.copiedCode), 'def test():\n    return 1 < 2');
+    assert.equal(await p.innerHTML('#edit'),beforeCopy);
+    assert.equal(await p.getAttribute('#copyCode','title'),'Copied');
+    await p.hover('#title');
+    assert(await p.isHidden('#copyCode'));
+    await p.evaluate(()=>delete navigator.clipboard);
     await p.keyboard.press('Meta+z');
     assert.equal(await p.textContent('#edit pre'),'public class Test {}');
     await p.click('#add');

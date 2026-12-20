@@ -551,6 +551,28 @@
       border-radius: 8px;
       font: 14px/1.6 monospace;
     }
+    #edit pre {
+      background: #f8f8fb;
+      background: color-mix(in srgb, var(--ui-accent, #5055ca) 4%, var(--ui-paper, white));
+      padding-right: 44px;
+    }
+    #copyCode {
+      position: fixed;
+      z-index: 5;
+      display: grid;
+      place-items: center;
+      width: 28px;
+      height: 28px;
+      padding: 0;
+      background: transparent;
+      color: var(--ui-muted, #616e89);
+      border: none;
+    }
+    #copyCode:hover { background: var(--ui-hover, #e9edff); color: var(--ui-strong, #454eaf); }
+    #copyCode svg { pointer-events: none; }
+    #copyCode.copied svg, #copyCode.failed svg { display: none; }
+    #copyCode.copied::after { content: '✓'; font-size: 17px; }
+    #copyCode.failed::after { content: '!'; color: #b33544; }
     ::highlight(note-matches) { background-color: #ffe4a0; color: #302211; }
     ::highlight(note-current) { background-color: #ffab57; color: #291704; }
     #editorPane {
@@ -1850,6 +1872,12 @@
     <output id="tableSize"></output>
     <button id="customTable">Custom size…</button>
   </div>
+  <button hidden id="copyCode" aria-label="Copy code" title="Copy code">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+      <rect x="8" y="8" width="13" height="13" rx="2.5"/>
+      <path d="M15 5V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h1"/>
+    </svg>
+  </button>
   <div hidden id="imageFrame">
     <div id="imageLayout" role="group" aria-label="Image layout">
       <button data-wrap="inline" title="Inline" aria-label="Inline">

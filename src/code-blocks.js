@@ -132,7 +132,77 @@ function paintLive(pre) {
   }
 }
 
+// Keep the control outside contenteditable so it never enters the note or its undo history.
+function setupCodeCopy(edit) {
+  const button = document.getElementById('copyCode');
+  let block, timer;
+  function reset() {
+    clearTimeout(timer);
+    button.className = '';
+    button.title = 'Copy code';
+  }
+  function hide() {
+    block = null;
+    button.hidden = true;
+    reset();
+  }
+  function hover(e) {
+    if (button.contains(e.target)) return;
+    const pre = e.target.closest('pre');
+    if (!pre || !edit.contains(pre)) {
+      if (block) hide();
+      return;
+    }
+    if (pre === block) return;
+    hide();
+    const rect = pre.getBoundingClientRect();
+    const area = edit.getBoundingClientRect();
+    const top = Math.max(rect.top, area.top) + 6;
+    if (top + 28 > Math.min(rect.bottom, area.bottom)) return;
+    block = pre;
+    button.style.left = Math.min(rect.right, area.right) - 34 + 'px';
+    button.style.top = top + 'px';
+    button.hidden = false;
+  }
+  document.addEventListener('pointerover', hover);
+  edit.addEventListener('pointermove', e => { if (!block) hover(e); });
+  document.documentElement.addEventListener('pointerleave', hide);
+  edit.addEventListener('scroll', hide);
+  window.addEventListener('resize', hide);
+  window.addEventListener('blur', hide);
+  new MutationObserver(() => {
+    if (block && (!edit.contains(block) || !block.getClientRects().length)) hide();
+  }).observe(document.getElementById('notePane'), {childList:true, subtree:true, attributes:true, attributeFilter:['hidden']});
+  button.onmousedown = e => e.preventDefault();
+  button.onclick = async () => {
+    const pre = block;
+    if (!pre || !edit.contains(pre)) return hide();
+    const text = pre.innerText.replace(/\n$/, m => pre.lastChild?.nodeName === 'BR' ? '' : m);
+    reset();
+    let copied = false;
+    try {
+      await navigator.clipboard.writeText(text);
+      copied = true;
+    } catch {
+      // Local WebViews may not expose the async Clipboard API.
+      const copy = e => {
+        e.clipboardData.setData('text/plain', text);
+        e.preventDefault();
+        copied = true;
+      };
+      document.addEventListener('copy', copy);
+      try { document.execCommand('copy'); }
+      finally { document.removeEventListener('copy', copy); }
+    }
+    if (pre !== block) return;
+    button.className = copied ? 'copied' : 'failed';
+    button.title = copied ? 'Copied' : 'Copy failed';
+    timer = setTimeout(reset, 1400);
+  };
+}
+
 export function codeBlocks(edit, save) {
+  setupCodeCopy(edit);
   let dirty = null,
     updating = false;
   function current() {

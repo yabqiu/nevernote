@@ -1,0 +1,2035 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:"
+  />
+  <title>Nevernote</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    :root {
+      color-scheme: light;
+    }
+    body {
+      background: var(--ui-paper, white);
+      accent-color: var(--ui-accent, #5055ca);
+      margin: 0;
+      display: flex;
+      height: 100vh;
+      font: 14px system-ui;
+      color: var(--ui-text, #242942);
+    }
+    #overview {
+      flex: 1;
+      min-width: 0;
+      overflow: auto;
+      padding: clamp(24px, 4vw, 64px);
+      color: var(--ui-muted, #616e89);
+    }
+    #overview > div { max-width: 1100px; margin: auto; }
+    #overview h1 { font-size: 26px; letter-spacing: -.7px; margin: 0; color: var(--ui-text, #242942); }
+    #overview h2 { font-size: 16px; color: var(--ui-text, #242942); margin: 0 0 14px; }
+    #overview dl, #overviewLists { display: grid; gap: 16px; margin: 26px 0 36px; }
+    #overview dl { grid-template-columns: repeat(3, minmax(0,1fr)); }
+    #overview dl div { background: var(--ui-rail, #f5f7fc); border-radius: 12px; padding: 18px; }
+    #overview dl div:first-child { background: var(--ui-hover, #edeeff); color: var(--ui-strong, #454aac); }
+    #overview dt { font-weight: 500; font-size: 13px; }
+    #overview dd { font-size: 30px; font-weight: 650; margin: 6px 0 0; color: var(--ui-text, #262d50); }
+    #overviewLists { grid-template-columns: minmax(0,1.4fr) minmax(0,1fr); gap: 32px; }
+    #overviewLists button {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      position: relative; text-align: left; width: 100%; height: 45px;
+      border: 0; color: var(--ui-text, #303958); background: transparent;
+    }
+    #overviewLists button:hover { background: var(--ui-hover, #f1f3fc); }
+    #overviewLists span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    #overviewLists small { flex: none; color: var(--ui-muted, #616e89); font-variant-numeric: tabular-nums; }
+    #recentNotes button { border-bottom: 1px solid var(--ui-line, #edf0f6); border-radius: 0; }
+    #topTags button::after {
+      content: ''; position: absolute; bottom: 1px; height: 3px; left: 0;
+      border-radius: 2px; background: var(--ui-focus, #8186ed); width: var(--share);
+    }
+    @media (max-width: 950px) {
+      #overviewLists { grid-template-columns: minmax(0,1fr); }
+      #overview dl { gap: 8px; }
+      #overview dl div { padding: 12px; }
+    }
+    main {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      padding: 24px;
+      min-width: 0;
+      flex: 1;
+      background: var(--ui-paper, #ffffff);
+    }
+    header,
+    nav {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    header {
+      justify-content: space-between;
+      color: var(--ui-muted, #686979);
+    }
+
+    button,
+    input,
+    select,
+    textarea {
+      font: inherit;
+      border: 1px solid var(--ui-line, #dce2ef);
+      background: var(--ui-paper, white);
+      border-radius: 7px;
+      padding: 9px;
+      color: inherit;
+      min-width: 0;
+    }
+    button,
+    select {
+      cursor: pointer;
+    }
+    button:hover {
+      background: var(--ui-hover, #e9edff);
+      color: var(--ui-strong, #343885);
+    }
+    .primary {
+      background: var(--ui-accent, #5055ca);
+      color: white;
+      border: none;
+    }
+    #edit a[data-attachment] {
+      display: inline-block;
+      padding: 2px 9px;
+      margin: 2px 0;
+      background: var(--ui-hover, #eef1ff);
+      border-radius: 6px;
+      color: var(--ui-strong, #4047ab);
+      text-decoration: none;
+      cursor: pointer;
+      overflow-wrap: anywhere;
+    }
+    #edit a[data-attachment]::before { content: '↓  '; }
+    #edit a[data-attachment]:hover { background: var(--ui-active, #dce2ff); }
+    #edit {
+      overflow: auto;
+      flex: 1;
+    }
+    aside {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      width: clamp(240px, 28vw, 320px);
+      flex: none;
+      padding: 24px 18px;
+      background: var(--ui-rail, #f5f7fc);
+      border-right: 1px solid var(--ui-line, #e1e6f1);
+      color: var(--ui-text, #202947);
+    }
+    aside header:first-child {
+      align-items: stretch;
+      flex-wrap: nowrap;
+      gap: 8px;
+    }
+    #sync {
+      font-size: 12px;
+    }
+    #add {
+      flex: 1;
+      padding: 12px;
+      font-weight: 650;
+    }
+    #add:hover {
+      background: var(--ui-strong, #4145ae);
+      color: white;
+    }
+    #count:hover { color: var(--ui-strong, #454aac); background: var(--ui-hover, #e9edff); }
+    #count {
+      background: transparent;
+      border: 0;
+      padding: 5px 4px;
+      margin-left: -4px;
+      color: var(--ui-muted, #616e89);
+      text-transform: uppercase;
+      font: 600 11px system-ui;
+      letter-spacing: 1.6px;
+    }
+    #list {
+      overflow: auto;
+      flex: 1;
+    }
+    #list.markdownDrop {
+      outline: 2px dashed var(--ui-accent, #5963d8);
+      outline-offset: 2px;
+      border-radius: 8px;
+      background: var(--ui-hover, #e7ecff);
+    }
+    #list button {
+      display: block;
+      width: 100%;
+      text-align: left;
+      padding: 16px 14px;
+      border: none;
+      border-bottom: 1px solid var(--ui-line, #e1e6f1);
+      background: transparent;
+    }
+    #list button:hover {
+      background: var(--ui-hover, #ecf0fb);
+    }
+    #list > [data-key] { position: relative; }
+    #list .active > button:first-child {
+      background: var(--ui-active, #e2e8ff);
+      box-shadow: inset 3px 0 var(--ui-accent, #5963d8);
+    }
+    #list > div[data-key]:hover > button:first-child { padding-right: 40px; }
+    #list .result:hover > div:first-child { padding-right: 32px; }
+    #list > [data-key]:not(:hover) > .deleteNote { visibility: hidden; }
+    #list .deleteNote {
+      position: absolute;
+      top: 11px;
+      right: 6px;
+      display: grid;
+      place-items: center;
+      width: 28px;
+      height: 28px;
+      padding: 0;
+      border: none;
+      color: var(--ui-muted, #606b90);
+    }
+    #list > .tagMatch > button:first-child,
+    .hidePreview.hideDate #list > div[data-key] > button:first-child {
+      padding-block: 7px;
+    }
+    #list > .tagMatch > .deleteNote,
+    .hidePreview.hideDate #list > div[data-key] > .deleteNote {
+      top: 50%;
+      transform: translateY(-50%);
+    }
+    #list .result .deleteNote { top: 8px; }
+    #list .deleteNote:hover, #list .deleteNote:focus-visible {
+      color: #b33544;
+      background: #ffebee;
+    }
+    #list small:last-child {
+      color: var(--ui-strong, #4c56a6);
+    }
+    @media (max-width: 760px) {
+      aside {
+        width: 215px;
+        padding: 16px 12px;
+      }
+    }
+    /* Both rows contribute to the same grid track so focus never moves the title. */
+    #noteTop {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      align-items: center;
+    }
+    #noteTop > * {
+      grid-area: 1/1;
+      min-width: 0;
+    }
+    #noteTop #bar[hidden] {
+      display: flex !important;
+      visibility: hidden;
+    }
+    #bar:not([hidden]) + header {
+      visibility: hidden;
+    }
+    #noteDates {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px 18px;
+      font-size: 12px;
+      color: var(--ui-muted, #63708a);
+      font-variant-numeric: tabular-nums;
+    }
+    #noteDates span {
+      white-space: nowrap;
+    }
+    #noteDates time {
+      color: var(--ui-muted, #43526a);
+    }
+    #state {
+      margin-left: auto;
+      font-size: 12px;
+    }
+    #title,
+    #tags {
+      background: transparent;
+    }
+    #title::placeholder {
+      color: var(--ui-muted, #737e94);
+    }
+    :focus-visible {
+      outline: 2px solid var(--ui-focus, #7580ed);
+      outline-offset: 1px;
+    }
+    #edit {
+      caret-color: var(--ui-accent, #5055ca);
+    }
+    nav {
+      background: var(--ui-rail, #f7f9fd);
+      border-radius: 10px;
+      padding: 4px 7px;
+    }
+    nav button:hover {
+      background: var(--ui-hover, #e7ebff);
+    }
+    #sizeControl {
+      position: relative;
+      padding: 0;
+    }
+    #sizeButton {
+      font: inherit;
+      background: transparent;
+      border: none;
+      padding: 4px 7px;
+      gap: 6px;
+      font-variant-numeric: tabular-nums;
+    }
+    #sizeButton:hover,
+    #sizeButton[aria-expanded='true'],
+    .ink:hover,
+    .ink:focus-within {
+      background: var(--ui-hover, #e7ebff);
+    }
+    #sizePreview {
+      width: 100%;
+      height: 55px;
+      line-height: 55px;
+      white-space: nowrap;
+      text-align: center;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    #tableTools {
+      position: fixed;
+      z-index: 50;
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      width: min(302px, 96vw);
+      max-height: calc(100vh - 16px);
+      overflow: auto;
+      padding: 7px;
+      gap: 2px;
+      background: var(--ui-paper, white);
+      border: 1px solid var(--ui-line, #dce2ef);
+      border-radius: 12px;
+      box-shadow: 0 8px 28px #25355225;
+      color: var(--ui-text, #343a56);
+      font: 13px system-ui;
+    }
+    #tableTools :is(select, button, input) {
+      padding: 4px 7px;
+      height: 29px;
+      color: inherit;
+    }
+    #tableTools button {
+      text-align: left;
+      border: 0;
+      cursor: pointer;
+    }
+    #tableTools button:disabled { opacity: .42; cursor: default; }
+    #tableTools button:enabled:hover { background: var(--ui-hover, #e7ebff); }
+    #tableTools [value=deleteTable] { color: #b33544; }
+    #tableTools hr {
+      grid-column: 1 / -1;
+      width: 100%;
+      margin: 4px 0;
+      border: 0;
+      border-top: 1px solid var(--ui-line, #e4e8f2);
+    }
+    #tableTools label, #tableSizing {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      padding-left: 7px;
+    }
+    #tableTools .wide, #tableSizing { grid-column: 1 / -1; }
+    #tableSizing label { flex: 1; min-width: 0; padding: 0; }
+    #tableTools #tableUnit { width: 55px; }
+    #tableValue { width: 66px; font-variant-numeric: tabular-nums; }
+    #tableTools input[type=color] { width: 36px; height: 24px; padding: 2px; }
+    #tableTools input[type=range] { flex: 1; min-width: 0; accent-color: var(--ui-accent, #5055ca); }
+    #tableTools output { min-width: 48px; font-variant-numeric: tabular-nums; }
+    #tableResizeHint {
+      position: fixed;
+      z-index: 1000;
+      pointer-events: none;
+      user-select: none;
+      white-space: pre;
+      padding: 5px 9px;
+      border-radius: 6px;
+      background: #292f50;
+      color: white;
+      font: 500 12px system-ui;
+      font-variant-numeric: tabular-nums;
+      box-shadow: 0 2px 6px #17214226;
+    }
+    #edit.resizingColumns, #edit.resizingColumns * { cursor: col-resize !important; }
+    #edit th { background: var(--ui-hover, #eef1fc); text-align:left; }
+    #edit :is(td, th) { vertical-align: top; }
+    #tablePicker {
+      position: fixed;
+      z-index: 20;
+      padding: 12px;
+      background: var(--ui-paper, white);
+      border: 1px solid var(--ui-line, #dce2ef);
+      border-radius: 10px;
+      box-shadow: 0 6px 24px #25355221;
+      text-align: center;
+      max-height: calc(100vh - 16px);
+      overflow: auto;
+    }
+    #tableGrid {
+      display: grid;
+      grid-template-columns: repeat(10, 22px);
+      border: solid var(--ui-line, #dce2ef);
+      border-width: 1px 0 0 1px;
+    }
+    #tableGrid button {
+      height: 19px;
+      border: solid var(--ui-line, #dce2ef);
+      border-width: 0 1px 1px 0;
+      border-radius: 0;
+      padding: 0;
+      background: var(--ui-rail, #fafbff);
+    }
+    #tableGrid button.chosen {
+      background: var(--ui-active, #dfe5ff);
+      border-color: var(--ui-focus, #a7b1ee);
+    }
+    #tableGrid button:focus-visible {
+      outline: 2px solid var(--ui-accent, #5055ca);
+      outline-offset: -2px;
+    }
+    #tableSize {
+      display: block;
+      font-weight: 600;
+      margin: 9px 0 6px;
+      font-variant-numeric: tabular-nums;
+    }
+    #customTable {
+      width: 100%;
+      padding: 5px;
+      font-size: 13px;
+      color: var(--ui-strong, #454eaf);
+    }
+    #sizePopup {
+      box-sizing: border-box;
+      width: 230px;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      position: absolute;
+      top: calc(100% + 8px);
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      padding: 12px 14px;
+      background: var(--ui-paper, white);
+      box-shadow: 0 5px 18px #24336226;
+      border: 1px solid var(--ui-line, #dce2ef);
+      border-radius: 10px;
+      z-index: 5;
+    }
+    #size {
+      width: 155px;
+      padding: 0;
+      margin: 0;
+      accent-color: var(--ui-accent, #5055ca);
+      cursor: pointer;
+    }
+    #sizePopup span:last-child {
+      font-size: 19px;
+    }
+    .ink {
+      position: relative;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 31px;
+      height: 29px;
+      border-radius: 6px;
+      padding: 0 0 4px;
+    }
+    .ink input {
+      opacity: 0;
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      cursor: pointer;
+      padding: 0;
+    }
+    .ink:after {
+      content: '';
+      position: absolute;
+      bottom: 2px;
+      width: 19px;
+      height: 4px;
+      border-radius: 2px;
+      background: var(--ink);
+      pointer-events: none;
+      box-shadow: 0 0 0 1px #0001;
+    }
+    @media (max-width: 760px) {
+      main {
+        padding: 16px;
+      }
+    }
+    dialog {
+      color: var(--ui-text, #242942);
+      background: var(--ui-paper, #ffffff);
+    }
+    b,
+    small {
+      display: block;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    small {
+      margin-top: 7px;
+      color: var(--ui-muted, #586480);
+    }
+    #title,
+    #tags {
+      border: none;
+      padding: 4px;
+    }
+    #title {
+      font: 700 28px system-ui;
+      letter-spacing: -1px;
+    }
+    #tags {
+      color: var(--ui-strong, #454eaf);
+    }
+    nav {
+      border: 1px solid var(--ui-line, #e5e9f3);
+    }
+    nav > * {
+      padding: 4px 6px;
+      border: none;
+      background: transparent;
+      font-size: 13px;
+    }
+    #edit {
+      outline: none;
+      font: 17px/1.75 system-ui;
+      overflow-wrap: anywhere;
+      padding: 10px 2px;
+    }
+    #edit:empty:before {
+      content: 'Start writing or type / to insert a block…';
+      color: var(--ui-muted, #697693);
+    }
+    img {
+      max-width: 100%;
+    }
+    table {
+      border-collapse: collapse;
+      width: 100%;
+    }
+    td,
+    th {
+      padding: 8px;
+      border: 1px solid var(--ui-line, #c9d1e5);
+    }
+    pre {
+      white-space: pre-wrap;
+      background: #f1eff6;
+      padding: 16px;
+      border-radius: 8px;
+      font: 14px/1.6 monospace;
+    }
+    ::highlight(note-matches) { background-color: #ffe4a0; color: #302211; }
+    ::highlight(note-current) { background-color: #ffab57; color: #291704; }
+    #editorPane {
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      flex: 1;
+      min-height: 0;
+    }
+    #noteFind {
+      position: absolute;
+      top: 6px;
+      right: 12px;
+      z-index: 5;
+      display: flex;
+      gap: 5px;
+      align-items: center;
+      max-width: calc(100% - 20px);
+      padding: 5px;
+      border-radius: 10px;
+      background: var(--ui-rail, #f7f9ff);
+      border: 1px solid var(--ui-line, #dce2ef);
+      box-shadow: 0 4px 16px #22346721;
+    }
+    #noteFind.atBottom { top: auto; bottom: 6px; }
+    #noteFind input { min-width: 0; padding: 5px 8px; }
+    #noteFind button { padding: 4px 8px; border: none; background: transparent; }
+    #noteFind button:enabled:hover { background: var(--ui-active, #e2e8ff); }
+    #noteFind output { font-size: 12px; white-space: nowrap; color: var(--ui-muted, #586480); }
+    ::highlight(live-base) {
+      color: var(--ui-text, #242942);
+    }
+    ::highlight(live-keyword) {
+      color: #883bb0;
+    }
+    ::highlight(live-string) {
+      color: #354fa0;
+    }
+    ::highlight(live-number) {
+      color: #ad4520;
+    }
+    ::highlight(live-comment) {
+      color: #708292;
+    }
+    .hljs-keyword,
+    .hljs-type {
+      color: #883bb0;
+    }
+    .hljs-string,
+    .hljs-title {
+      color: #354fa0;
+    }
+    .hljs-number,
+    .hljs-built_in {
+      color: #ad4520;
+    }
+    .hljs-comment {
+      color: #708292;
+    }
+    dialog {
+      border: none;
+      border-radius: 14px;
+      width: 460px;
+      padding: 26px;
+    }
+    dialog::backdrop {
+      background: #16193366;
+    }
+    dialog input,
+    textarea {
+      width: 100%;
+      margin-bottom: 14px;
+    }
+    p {
+      line-height: 1.6;
+    }
+    [hidden] {
+      display: none !important;
+    }
+    #blocks {
+      position: fixed;
+      z-index: 2;
+      width: min(295px, 95vw);
+      background: var(--ui-paper, white);
+      border: 1px solid var(--ui-line, #dae0ee);
+      border-radius: 12px;
+      box-shadow: 0 10px 38px #24336224;
+      padding: 8px;
+    }
+    #blocks input {
+      width: 100%;
+      margin-bottom: 6px;
+    }
+    #choices {
+      max-height: min(290px, 45vh);
+      overflow: auto;
+    }
+    #choices button {
+      width: 100%;
+      display: flex;
+      gap: 14px;
+      align-items: center;
+      border: none;
+      text-align: left;
+    }
+    #choices span {
+      width: 30px;
+      text-align: center;
+      font-weight: 650;
+      color: var(--ui-strong, #454eaf);
+      background: var(--ui-hover, #f0f3ff);
+      padding: 5px;
+      border-radius: 5px;
+    }
+    #choices .current {
+      background: var(--ui-hover, #edf1ff);
+    }
+    #plus {
+      background: var(--ui-accent, #5055ca);
+      color: white;
+      font-weight: 600;
+    }
+    #edit .panel {
+      background: var(--ui-hover, #ebf3ff);
+      border-left: 4px solid #5085de;
+      padding: 14px 18px;
+      border-radius: 6px;
+      margin: 12px 0;
+    }
+    #edit .panel.warning {
+      background: #fff6df;
+      border-color: #e69b2e;
+    }
+    #edit .panel:before {
+      content: 'Info';
+      display: block;
+      color: #285299;
+      font-weight: 650;
+      font-size: 14px;
+    }
+    #edit .warning:before {
+      content: 'Warning';
+      color: #99530c;
+    }
+    #edit .task input {
+      accent-color: var(--ui-accent, #5055ca);
+      width: 16px;
+      height: 16px;
+      margin-right: 10px;
+    }
+    #edit .task:has(input:checked) {
+      text-decoration: line-through;
+      color: #76809a;
+    }
+    #edit a {
+      color: #424bc2;
+      cursor: pointer;
+      text-decoration: underline;
+    }
+    #edit hr {
+      border: none;
+      border-top: 1px solid var(--ui-line, #ced6e4);
+      margin: 24px 0;
+    }
+    #fields select {
+      max-width: 100%;
+      margin-bottom: 18px;
+    }
+    blockquote {
+      margin: 1em 0;
+      padding-left: 16px;
+      border-left: 3px solid var(--ui-focus, #808bdb);
+      color: #526080;
+    }
+    :not(pre) > code {
+      background: var(--ui-hover, #eef0ff);
+      color: var(--ui-strong, #4348a5);
+      border-radius: 4px;
+      padding: 2px 4px;
+    }
+    #titleRow {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    #titleRow #title {
+      flex: 1 1 150px;
+    }
+    #tagRow {
+      position: relative;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      border-top: 1px solid var(--ui-line, #e1e6f1);
+      padding-top: 6px;
+    }
+    #pickTag {
+      display: flex;
+      border: none;
+      padding: 3px 5px;
+      color: var(--ui-muted, #505b78);
+    }
+    #tagEntry {
+      width: 126px;
+      min-width: 82px;
+    }
+    #tags {
+      width: 100%;
+      font-size: 13px;
+      background: var(--ui-rail, #f2f4f9);
+      padding: 4px 9px;
+    }
+    #tags::placeholder {
+      color: var(--ui-muted, #69748b);
+    }
+    #chips {
+      min-width: 0;
+      display: flex;
+      gap: 6px;
+      overflow-x: auto;
+      padding: 1px 3px;
+    }
+    #chips button,
+    :is(#suggestions, #searchTags) span {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      border: 0;
+      background: var(--ui-hover, #edf0f7);
+      color: var(--ui-text, #394563);
+      border-radius: 6px;
+      padding: 4px 7px;
+      font-size: 13px;
+      white-space: nowrap;
+    }
+    #chips button:hover {
+      background: var(--ui-active, #dce2fc);
+    }
+    :is(#suggestions, #searchTags) span:before,
+    #chips button:before {
+      content: '';
+      flex: none;
+      width: 14px;
+      height: 15px;
+      background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 18' fill='none' stroke='%23505b78' stroke-width='1.5'%3E%3Cpath d='M1.5 7L8 1l6.5 6v8q0 1.5-1.5 1.5H3Q1.5 16.5 1.5 15Z'/%3E%3Ccircle cx='8' cy='7' r='1'/%3E%3C/svg%3E")
+        center/contain no-repeat;
+    }
+    :is(#suggestions, #searchTags) {
+      position: absolute;
+      bottom: 100%;
+      left: 0;
+      z-index: 4;
+      width: min(270px, 100%);
+      max-height: min(336px, 50vh);
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      padding: 6px;
+      background: var(--ui-paper, white);
+      border: 1px solid var(--ui-line, #dce2ef);
+      border-radius: 12px;
+      box-shadow: 0 6px 24px #24336220;
+    }
+    :is(#suggestions, #searchTags) button {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      width: 100%;
+      border: none;
+      padding: 4px 8px;
+      color: var(--ui-muted, #727b90);
+      font-size: 12px;
+    }
+    :is(#suggestions, #searchTags) span {
+      white-space: normal;
+      overflow-wrap: anywhere;
+      text-align: left;
+    }
+    :is(#suggestions, #searchTags) button:hover,
+    :is(#suggestions, #searchTags) [aria-selected='true'] {
+      background: var(--ui-hover, #f1f3fa);
+    }
+    #searchBox { position: relative; }
+    #search { width: 100%; padding-right: 34px; }
+    #search:placeholder-shown + #clearSearch { display: none; }
+    #clearSearch {
+      position: absolute;
+      right: 6px;
+      top: 50%;
+      transform: translateY(-50%);
+      border: none;
+      border-radius: 50%;
+      padding: 0;
+      width: 22px;
+      line-height: 22px;
+      font-size: 18px;
+      color: var(--ui-muted, #616e89);
+      background: var(--ui-hover, #eef1f8);
+    }
+    #clearSearch:hover { background: var(--ui-active, #dce2ff); color: var(--ui-strong, #343885); }
+    #listHeader { margin-top: 6px; gap: 4px; }
+    #listSort {
+      padding: 4px 2px;
+      font-size: 12px;
+      color: var(--ui-muted, #465574);
+      background: transparent;
+      border-color: transparent;
+    }
+    #listSort:hover { background: var(--ui-hover, #e9edff); }
+    #searchTags { top: calc(100% + 5px); bottom: auto; width: 100%; }
+    #remote {
+      width: min(510px, 95vw);
+      color: var(--ui-text, #242942);
+    }
+    #remote h2 {
+      margin: 0 0 16px;
+    }
+    #remote label {
+      display: block;
+      font-weight: 550;
+      font-size: 13px;
+    }
+    #remote input {
+      margin-top: 5px;
+      font-weight: 400;
+    }
+    #remote p,
+    #feedback {
+      color: var(--ui-muted, #586480);
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    #remote fieldset {
+      border: none;
+      margin: 0;
+      padding: 0;
+      min-width: 0;
+    }
+    #remote .pair {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+    #feedback {
+      display: block;
+      min-height: 24px;
+      margin: 10px 0;
+      overflow-wrap: anywhere;
+    }
+    #feedback.bad {
+      color: #aa3420;
+    }
+    #remote button {
+      font-size: 13px;
+    }
+    #remote button:disabled {
+      opacity: 0.5;
+    }
+    #remote header {
+      justify-content: flex-start;
+    }
+    #remote .primary {
+      margin-left: auto;
+    }
+    #remote #folderMode {
+      border: 0;
+      color: var(--ui-strong, #454eaf);
+      padding: 0;
+    }
+    #markdownFile {
+      width: 100%;
+      margin-bottom: 12px;
+      padding: 24px 10px;
+      border: 1px dashed var(--ui-focus, #9ca9d5);
+      color: var(--ui-strong, #454eaf);
+    }
+    #markdownFile:hover, #markdownFile.dragging {
+      background: var(--ui-hover, #edf0ff);
+      border-color: var(--ui-accent, #5055ca);
+    }
+    #importPreview {
+      white-space: pre-line;
+      overflow-wrap: anywhere;
+      max-height: 30vh;
+      overflow: auto;
+      background: var(--ui-rail, #f5f7fe);
+      color: var(--ui-muted, #445270);
+      padding: 12px;
+      border-radius: 8px;
+      line-height: 1.75;
+      margin-bottom: 14px;
+    }
+    #importPreview::first-line { font-weight: 600; }
+    #extraTags { margin-top: 6px; }
+    kbd {
+      margin-left: auto;
+      font: 13px system-ui;
+      color: var(--ui-muted, #697693);
+    }
+    #preferences {
+      width: min(740px, 95vw);
+      padding: 0;
+      overflow: hidden;
+    }
+    #preferences[open] {
+      display: grid;
+      grid-template-columns: 192px minmax(0, 1fr);
+      height: min(372px, 92vh);
+    }
+    #prefRail {
+      padding: 24px 12px;
+      background: var(--ui-rail, #f5f7fc);
+      border-right: 1px solid var(--ui-line, #dce2ef);
+      overflow: auto;
+    }
+    #preferences h2 { margin: 0 10px 22px; font-size: 21px; }
+    #prefTabs { display: grid; gap: 5px; }
+    #prefTabs button[role=tab] {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      text-align: left;
+      padding: 10px;
+      border: none;
+      background: transparent;
+    }
+    #prefTabs svg { flex: none; }
+    #prefTabs button[role=tab]:hover { background: var(--ui-hover, #ecf0fb); }
+    #prefTabs button[aria-selected=true] {
+      background: var(--ui-active, #e2e8ff);
+      color: var(--ui-strong, #454eaf);
+      font-weight: 600;
+    }
+    #prefContent {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      padding: 24px 28px 18px;
+      overflow: auto;
+    }
+    #prefContent section { flex: 1; }
+    #prefContent h3 { font-size: 19px; margin: 0 32px 8px 0; }
+    #prefContent p { color: var(--ui-muted, #616e89); margin: 0 0 20px; font-size: 13px; }
+    #prefContent #prefClose { position: absolute; right: 14px; top: 12px; }
+    #prefContent #prefClose:hover { background: var(--ui-hover, #ecf0fb); }
+    #preferences footer { border-top: 1px solid var(--ui-line, #edf0f6); padding-top: 14px; }
+    #prefReset { flex: none; }
+    #preferences label,
+    #preferences .syncRow {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      min-height: 47px;
+      gap: 10px;
+      border-bottom: 1px solid var(--ui-line, #edf0f6);
+    }
+    #defaultImportTags,
+    #preferences select,
+    #preferences button {
+      font-size: 13px;
+      padding: 6px 10px;
+    }
+    #preferences input[type='checkbox'] {
+      margin: 0;
+      width: 17px;
+      height: 17px;
+      accent-color: var(--ui-accent, #5055ca);
+    }
+    #preferences footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-top: 22px;
+      gap: 10px;
+    }
+    #prefStatus {
+      font-size: 12px;
+      color: var(--ui-muted, #656e83);
+    }
+    #prefClose {
+      background: none;
+      border: none;
+      font-size: 20px !important;
+    }
+    .hidePreview #list small:first-of-type,
+    .hideDate #list small:last-child {
+      display: none;
+    }
+    #edit {
+      font-size: var(--editor-size, 17px);
+      line-height: var(--editor-spacing, 1.75);
+      font-family: var(--editor-font, system-ui);
+    }
+    /* WebKit creates div blocks on Enter and br elements for soft breaks. */
+    #edit > div:not([data-flow], .task, .panel) {
+      margin-block-start: 0.55em;
+    }
+    #edit > p {
+      line-height: inherit;
+      margin-block: 0.55em;
+    }
+    #edit > :is(p, div, ul, ol, blockquote, table) {
+      line-height: var(--editor-spacing, 1.75);
+    }
+    #edit:has(> br, > :is(span, a, b, i, u, strong, em, font, code) br),
+    #edit :is(p, div, li, td, th, blockquote):has(br) {
+      line-height: 1.3;
+    }
+    #edit img {
+      cursor: pointer;
+    }
+    #edit.imageLine,
+    #edit.imageLine * {
+      caret-color: transparent !important;
+    }
+    #textCaret {
+      position: fixed;
+      pointer-events: none;
+      width: 2px;
+      background: var(--ui-accent, #5055ca);
+      animation: caretBlink 1s steps(1) infinite;
+    }
+    @keyframes caretBlink {
+      50% {
+        opacity: 0;
+      }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      #textCaret {
+        animation: none;
+      }
+    }
+    #edit div[data-flow][data-wrap='left'],
+    #edit img[data-wrap='left'] {
+      float: left;
+      margin: 4px 18px 10px 0;
+      max-width: 65%;
+    }
+    #edit div[data-flow][data-wrap='right'],
+    #edit img[data-wrap='right'] {
+      float: right;
+      margin: 4px 0 10px 18px;
+      max-width: 65%;
+    }
+    #imageLayout {
+      display: flex;
+      position: fixed;
+      pointer-events: auto;
+      gap: 2px;
+      background: var(--ui-paper, white);
+      padding: 3px;
+      border: 1px solid var(--ui-line, #dce2ef);
+      border-radius: 9px;
+      box-shadow: 0 3px 12px #24336222;
+    }
+    #imageLayout button {
+      padding: 5px 7px;
+      border: 0;
+      display: flex;
+      color: var(--ui-muted, #445270);
+    }
+    #imageLayout button[aria-pressed='true'] {
+      background: var(--ui-hover, #e7ebff);
+      color: var(--ui-strong, #454eaf);
+    }
+    #imageLayout svg {
+      width: 21px;
+      height: 18px;
+      stroke: currentColor;
+      fill: none;
+      stroke-linecap: round;
+      stroke-width: 1.6;
+    }
+    #edit img[data-border],
+    #imageFrame {
+      border-radius: 8px;
+    }
+    #edit img[data-border] {
+      outline: 1px solid #a5afc4;
+      outline-offset: -1px;
+    }
+    #imageFrame {
+      position: fixed;
+      pointer-events: none;
+      outline: 2px solid var(--ui-accent, #5055ca);
+      z-index: 2;
+    }
+    #imageGrip {
+      position: absolute;
+      right: -5px;
+      bottom: -5px;
+      width: 16px;
+      height: 16px;
+      background: var(--ui-accent, #5055ca);
+      border: 2px solid white;
+      border-radius: 4px;
+      padding: 0;
+      cursor: nwse-resize;
+      pointer-events: auto;
+      touch-action: none;
+      box-shadow: 0 1px 4px #19286544;
+    }
+    #imageFrame.rightDiagram #imageGrip {
+      left: -5px;
+      right: auto;
+      cursor: nesw-resize;
+    }
+    #imageDimensions {
+      position: absolute;
+      right: 12px;
+      bottom: 6px;
+      padding: 3px 7px;
+      background: #252c49e8;
+      color: white;
+      font: 12px system-ui;
+      border-radius: 5px;
+      white-space: nowrap;
+    }
+    #bar svg {
+      width: 19px;
+      height: 19px;
+      display: block;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.8;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      pointer-events: none;
+    }
+    #bar button,
+    .listPicker {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 31px;
+      height: 29px;
+    }
+    .listPicker {
+      position: relative;
+      gap: 4px;
+      cursor: pointer;
+      border-radius: 7px;
+      border-left: 1px solid var(--ui-line, #dce2ef);
+    }
+    .tablePickerGroup {
+      display: inline-flex;
+      align-items: center;
+      padding: 0;
+      background: var(--ui-paper, white);
+      border-radius: 7px;
+      box-shadow: inset 0 0 0 1px var(--ui-line, #dce2ef);
+    }
+    .tablePickerGroup > button {
+      border: none;
+      padding: 4px 6px;
+      background: transparent;
+    }
+    #bar #tableActions {
+      min-width: 19px;
+      padding: 0 5px 0 3px;
+    }
+    #tableActions:disabled { opacity: .38; cursor: default; }
+    #tableActions[aria-expanded="true"] { background: var(--ui-hover, #e7ebff); color: var(--ui-strong, #454eaf); }
+    #bar .chevron {
+      width: 10px;
+      height: 10px;
+    }
+    #listStyle {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      opacity: 0;
+      cursor: pointer;
+    }
+    .listPicker:hover,
+    .listPicker:has(option[value='ul']:checked),
+    .listPicker:has(option[value='ol']:checked) {
+      background: var(--ui-hover, #e7ebff);
+      color: var(--ui-strong, #343885);
+    }
+    .listPicker:focus-within {
+      outline: 2px solid var(--ui-focus, #7580ed);
+    }
+    .listPicker .numbers,
+    .listPicker:has(option[value='ol']:checked) .dots {
+      display: none;
+    }
+    .listPicker:has(option[value='ol']:checked) .numbers {
+      display: block;
+    }
+    #list .result {
+      padding: 4px 0 10px;
+    }
+    #list .result > div:first-child {
+      display: flex;
+      align-items: center;
+    }
+    #list .result button {
+      padding: 8px;
+      border: 0;
+      line-height: 1.5;
+      overflow-wrap: anywhere;
+    }
+    #list .result > div:first-child button:last-child {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 6px;
+      flex: 1;
+    }
+    #list b {
+      font-weight: 400;
+    }
+    #list .result b {
+      white-space: normal;
+    }
+    #list .result span {
+      color: var(--ui-muted, #627092);
+      font-size: 12px;
+    }
+    #list .result.selected > div:first-child {
+      background: var(--ui-active, #e2e8ff);
+      border-radius: 7px;
+    }
+    #list .toggleHits {
+      width: 22px;
+      padding: 6px;
+      text-align: center;
+    }
+    .toggleHits:before {
+      content: '›';
+      display: inline-block;
+      font-size: 19px;
+      color: var(--ui-muted, #626d87);
+    }
+    .toggleHits[aria-expanded='true']:before {
+      transform: rotate(90deg);
+    }
+    #list .snippets:not(:empty) {
+      border: 1px solid var(--ui-line, #dce2f0);
+      background: var(--ui-paper, white);
+      border-radius: 8px;
+      overflow: hidden;
+      margin-top: 3px;
+    }
+    #list .snippets button {
+      font-size: 13px;
+      color: var(--ui-muted, #47546c);
+      border-radius: 0;
+      white-space: pre-line;
+    }
+    #list mark {
+      background: #ffe39b;
+      color: #302818;
+      border-radius: 2px;
+    }
+    #edit div[data-flow='true'] {
+      margin-inline: 12px;
+      position: relative;
+      cursor: pointer;
+      border-radius: 8px;
+    }
+    #edit div[data-flow][data-wrap='left'] {
+      margin-right: 28px;
+    }
+    #edit div[data-flow][data-wrap='right'] {
+      margin-left: 28px;
+    }
+    /* Keep outside list markers within the space beside a floated diagram. */
+    #edit [data-flow][data-wrap] ~ :is(ol, ul) {
+      display: flow-root;
+    }
+    #edit div[data-flow='true']:focus-visible {
+      outline: 1px dashed var(--ui-focus, #808bdb);
+    }
+    #modal:has(#codeEditor) { width: min(780px, 94vw); }
+    #codeLanguage {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 12px;
+    }
+    #formatCode { padding: 5px 12px; font-size: 13px; color: var(--ui-strong, #454eaf); background: var(--ui-hover, #eef0ff); }
+    #formatCode:hover { background: var(--ui-active, #dfe4ff); }
+    #fields #lang { margin: 0; }
+    #codeDetection { color: var(--ui-strong, #5055a5); font-size: 13px; }
+    #codeEditor {
+      position: relative;
+      height: clamp(160px, 46vh, 480px);
+      margin-bottom: 16px;
+      background: var(--ui-rail, #f6f8fc);
+      border: 1px solid var(--ui-line, #dce2ef);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    #codeEditor:focus-within { outline: 2px solid var(--ui-focus, #7580ed); }
+    #codePreview, #source {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      padding: 14px;
+      margin: 0;
+      border: none;
+      background: transparent;
+      white-space: pre;
+      overflow-wrap: normal;
+      font: 14px/22px Menlo, monospace;
+      font-variant-ligatures: none;
+      tab-size: 4;
+    }
+    #codePreview { overflow: hidden; pointer-events: none; }
+    #source {
+      resize: none;
+      overflow: auto;
+      color: transparent;
+      -webkit-text-fill-color: transparent;
+      caret-color: var(--ui-accent, #3945bd);
+      outline: none;
+    }
+    #source::placeholder { -webkit-text-fill-color: #77819b; }
+    #source::selection { background: #788afa45; }
+    #modal:has(#diagramEditor) {
+      width: min(1000px, 95vw);
+      max-height: 94vh;
+    }
+    #modal:has(#diagramEditor) h2 {
+      margin: 0 0 18px;
+    }
+    #diagramEditor {
+      display: grid;
+      grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+      gap: 16px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--ui-muted, #485575);
+    }
+    #steps,
+    #diagramPreview {
+      height: clamp(180px, 52vh, 520px);
+      margin: 8px 0 0;
+      border-radius: 9px;
+      border: 1px solid var(--ui-line, #dce2ef);
+      padding: 15px;
+      display: block;
+      overflow: auto;
+    }
+    #steps {
+      resize: none;
+      background: var(--ui-rail, #f6f8fc);
+      font:
+        14px/1.7 Menlo,
+        monospace;
+      color: var(--ui-text, #242942);
+      tab-size: 2;
+    }
+    #diagramPreview {
+      display: flex;
+      background: var(--ui-paper, white);
+    }
+    #diagramPreview img {
+      margin: auto;
+      max-height: 100%;
+      object-fit: contain;
+    }
+    #diagramStatus {
+      display: block;
+      max-height: 80px;
+      overflow: auto;
+      margin: 12px 0;
+      color: var(--ui-muted, #586480);
+      font-size: 13px;
+      white-space: pre-wrap;
+    }
+    #diagramStatus.invalid {
+      color: #a23323;
+    }
+    #edit .mermaidSource {
+      position: absolute;
+      clip-path: inset(100%);
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      white-space: pre;
+    }
+    #edit [data-flow] img[style*="width"] {
+      max-height: none;
+    }
+    #edit [data-flow] img {
+      display: block;
+      max-width: 100%;
+      max-height: 65vh;
+      margin: auto;
+      object-fit: contain;
+      cursor: pointer;
+    }
+    @media (max-width: 680px) {
+      #diagramEditor {
+        grid-template-columns: 1fr;
+      }
+      #steps,
+      #diagramPreview {
+        height: 26vh;
+      }
+    }
+    #ok:disabled {
+      opacity: 0.5;
+      cursor: default;
+    }
+      [data-theme="ocean"] {
+      --ui-accent: #116aa4;
+      --ui-strong: #095381;
+      --ui-focus: #499cd2;
+      --ui-rail: #edf6fc;
+      --ui-hover: #def0fc;
+      --ui-active: #cce8fa;
+      --ui-line: #ccdfea;
+      --ui-text: #19364b;
+      --ui-muted: #50697c;
+      --ui-paper: #fafeff;
+    }
+    [data-theme="paper"] {
+      --ui-accent: #a05027;
+      --ui-strong: #803c1a;
+      --ui-focus: #bf7846;
+      --ui-rail: #f6f0e5;
+      --ui-hover: #f4e7d1;
+      --ui-active: #f3ddbb;
+      --ui-line: #e5d8c4;
+      --ui-text: #3e342a;
+      --ui-muted: #76614c;
+      --ui-paper: #fffdf7;
+    }
+    [data-theme="rose"] {
+      --ui-accent: #aa4169;
+      --ui-strong: #883052;
+      --ui-focus: #cb668c;
+      --ui-rail: #fbf2f6;
+      --ui-hover: #f9e6ee;
+      --ui-active: #f7d5e4;
+      --ui-line: #ebd5df;
+      --ui-text: #412b39;
+      --ui-muted: #795969;
+      --ui-paper: #fffbfc;
+    }
+    [data-theme="graphite"] {
+      --ui-accent: #414953;
+      --ui-strong: #252b34;
+      --ui-focus: #77828e;
+      --ui-rail: #f3f4f5;
+      --ui-hover: #e9ebee;
+      --ui-active: #dce1e6;
+      --ui-line: #d6dbe0;
+      --ui-text: #24282e;
+      --ui-muted: #58616c;
+      --ui-paper: #ffffff;
+    }
+
+    :root[data-theme="paper"] :is(#title, #overview h1, #overview h2, #preferencesTitle) {
+      font-family: Georgia, serif;
+      letter-spacing: normal;
+    }
+    :root[data-theme="graphite"] :is(button, input, select, nav, #overview dl div) {
+      border-radius: 3px;
+    }
+    :root[data-theme="rose"] :is(#add, #search, #list > div > button:first-child, #overview dl div) {
+      border-radius: 14px;
+    }
+    :root[data-theme="ocean"] #list .active > button:first-child {
+      box-shadow: inset 4px 0 var(--ui-accent);
+    }
+    #theme {
+      border: 0;
+      padding: 0;
+      margin: 0;
+      display: grid;
+      gap: 8px;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+    }
+    #preferences #theme label {
+      position: relative;
+      display: grid;
+      justify-content: stretch;
+      text-align: center;
+      gap: 5px;
+      padding: 5px;
+      cursor: pointer;
+      font-size: 12px;
+      border-radius: 9px;
+      border: 1px solid var(--ui-line, #dce2ef);
+      background: var(--ui-paper, white);
+      color: var(--ui-text, #242942);
+    }
+    #theme input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+    #theme label::before {
+      content: '';
+      height: 38px;
+      border-radius: 5px;
+      background:
+        linear-gradient(var(--ui-accent),var(--ui-accent)) 6% 18% / 27% 5px,
+        linear-gradient(var(--ui-active),var(--ui-active)) 6% 48% / 27% 5px,
+        linear-gradient(var(--ui-text),var(--ui-text)) 70% 20% / 34% 4px,
+        repeating-linear-gradient(var(--ui-line) 0 2px,transparent 2px 6px) 90% 77% / 51% 14px,
+        linear-gradient(to right,var(--ui-rail) 37%, var(--ui-paper) 37%);
+      background-repeat: no-repeat;
+      box-shadow: inset 0 0 0 1px var(--ui-line);
+    }
+    #theme [data-theme="indigo"] {
+      --ui-accent:#5055ca; --ui-active:#e2e8ff; --ui-rail:#f5f7fc;
+      --ui-text:#242942; --ui-line:#dce2ef; --ui-paper:white;
+    }
+    #preferences #theme label:hover { border-color: var(--ui-accent); }
+    #preferences #theme label:has(:checked) {
+      box-shadow: 0 0 0 2px var(--ui-accent);
+      color: var(--ui-accent);
+      font-weight: 650;
+    }
+    #defaultImportTags { width: 55%; }
+    @media (max-width: 740px) {
+      #preferences[open] { grid-template-columns: 155px minmax(0, 1fr); height: min(440px, 94vh); }
+      #prefRail { padding-inline: 6px; }
+      #prefContent { padding: 22px 16px 14px; }
+      #theme { grid-template-columns: repeat(auto-fit, minmax(76px, 1fr)); }
+      #preferences footer { flex-wrap: wrap; }
+    }
+    #theme label:has(:focus-visible) { outline: 2px dashed var(--ui-accent); outline-offset: 3px; }
+  </style>
+  <aside id="sidebar">
+    <header>
+      <button class="primary" id="add">＋ New note</button>
+      <button id="sync">⇅ Sync</button>
+    </header>
+    <div id="searchBox">
+    <input
+      id="search"
+      role="combobox"
+      aria-label="Search notes"
+      aria-autocomplete="list"
+      aria-controls="searchTags"
+      aria-expanded="false"
+      autocapitalize="off"
+      autocorrect="off"
+      spellcheck="false"
+      title="Search notes (⌘K / Ctrl+K)"
+      aria-keyshortcuts="Meta+k Control+k"
+      placeholder="Search notes"
+    />
+    <button id="clearSearch" title="Clear search" aria-label="Clear search">×</button>
+    <div id="searchTags" role="listbox" aria-label="Matching tags" hidden></div>
+    </div>
+    <header id="listHeader">
+      <button id="count" type="button" title="Notes overview (⌘1)" aria-label="Notes overview" aria-keyshortcuts="Meta+1 Control+1"></button>
+      <select id="listSort" aria-label="Sort notes" title="Sort notes"></select>
+    </header>
+    <div id="list"></div>
+  </aside>
+  <section id="overview" tabindex="-1" aria-label="Notes overview" hidden>
+    <div>
+      <header id="overviewHeader"><h1>Notes overview</h1></header>
+      <dl>
+        <div><dt>Total notes</dt><dd id="totalNotes"></dd></div>
+        <div><dt>Unique tags</dt><dd id="totalTags"></dd></div>
+        <div><dt>Untagged notes</dt><dd id="untaggedNotes"></dd></div>
+      </dl>
+      <p id="emptyOverview">Create a new note or choose File → Import Markdown to get started.</p>
+      <div id="overviewLists">
+        <section><h2>Recent notes</h2><div id="recentNotes"></div></section>
+        <section><h2>Top tags</h2><div id="topTags"></div></section>
+      </div>
+    </div>
+  </section>
+  <main id="notePane">
+    <div id="noteTop">
+      <nav id="bar" hidden aria-label="Formatting">
+        <button id="plus" aria-label="Insert block" title="Insert block (/)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14" /></svg>
+        </button>
+        <select id="heading" aria-label="Paragraph style">
+          <option value="p">Body</option>
+          <option value="h1">H1</option>
+          <option value="h2">H2</option>
+          <option value="h3">H3</option>
+        </select>
+        <button data-c="bold"><strong style="font: bold 14px system-ui">B</strong></button
+        ><button data-c="italic"><i>I</i></button><button data-c="underline"><u>U</u></button>
+        <div id="sizeControl">
+          <button id="sizeButton" title="Font size" aria-expanded="false" aria-controls="sizePopup">
+            <span id="sizeLabel">17 px</span
+            ><svg class="chevron" viewBox="0 0 12 12" aria-hidden="true">
+              <path d="m2 4 4 4 4-4" />
+            </svg>
+          </button>
+          <div hidden id="sizePopup">
+            <div id="sizePreview" aria-hidden="true">Aa</div>
+            <span aria-hidden="true">A</span
+            ><input
+              type="range"
+              min="10"
+              max="48"
+              step="1"
+              value="17"
+              id="size"
+              aria-label="Font size"
+            /><span aria-hidden="true">A</span>
+          </div>
+        </div>
+        <label class="ink" title="Text color" style="--ink: #242942"
+          ><svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 21 12 3l8 18M7 15h10" stroke-width="2.4" /></svg
+          ><input type="color" id="color" value="#242942" aria-label="Text color"
+        /></label>
+        <label class="ink" title="Text background color" style="--ink: #ffe185"
+          ><svg viewBox="0 0 24 24" aria-hidden="true">
+            <path
+              d="m8 13 10-10 4 4-10 10-4-4Zm0 0-3 3 4 4 3-3M6 17l-4 4h5l1-2"
+              stroke-width="2"
+            /></svg
+          ><input
+            type="color"
+            id="highlightColor"
+            value="#ffe185"
+            aria-label="Text background color"
+        /></label>
+        <span class="listPicker" title="List style">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M9 5h12M9 12h12M9 19h12" />
+            <g class="dots" stroke-width="3"><path d="M3.5 5h.1M3.5 12h.1M3.5 19h.1" /></g>
+            <path
+              class="numbers"
+              stroke-width="1.5"
+              d="M2 3l2-1v5M2 11q2-3 3 0l-3 3h3M2 18h3l-2 1.5q4 1.5-1 2.5"
+            />
+          </svg>
+          <svg class="chevron" viewBox="0 0 12 12" aria-hidden="true">
+            <path d="m2 4 4 4 4-4" />
+          </svg>
+          <select id="listStyle" aria-label="List style" title="List style">
+            <option value="">List</option>
+            <option value="ul">Bulleted list</option>
+            <option value="ol">Numbered list</option>
+          </select></span
+        >
+        <span class="tablePickerGroup">
+          <button id="table" aria-controls="tablePicker" aria-expanded="false" title="Table" aria-label="Table">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="2.5" y="3.5" width="19" height="17" rx="2" />
+              <path d="M3 9h18M3 15h18M9 9v11" />
+            </svg>
+          </button>
+          <button id="tableActions" aria-label="Table actions" aria-controls="tableTools"
+            aria-expanded="false" title="Place the cursor in a table to edit it" disabled>
+            <svg class="chevron" viewBox="0 0 12 12" aria-hidden="true">
+              <path d="m2 4 4 4 4-4" />
+            </svg>
+          </button>
+        </span>
+        <button id="image" title="Image" aria-label="Image">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="3" y="3" width="18" height="18" rx="2.5" />
+            <circle cx="8" cy="8" r="1.6" />
+            <path d="m3 18 5-5 3 3 5-6 5 6" />
+          </svg>
+        </button>
+        <button id="code" title="Code block" aria-label="Code block">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="m6.5 7-5 5 5 5M17.5 7l5 5-5 5M14 4l-4 16" />
+          </svg>
+        </button>
+        <button id="flow" title="Mermaid diagram" aria-label="Mermaid diagram">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="8" y="2" width="8" height="6" rx="1.3" />
+            <path d="M12 8v4M5 16v-4h14v4" />
+            <rect x="2" y="16" width="6" height="6" rx="1.3" />
+            <rect x="16" y="16" width="6" height="6" rx="1.3" />
+          </svg>
+        </button>
+      </nav>
+      <header>
+        <div id="noteDates">
+          <span>Created <time id="createdAt"></time></span
+          ><span>Last modified <time id="modifiedAt"></time></span>
+        </div>
+        <span id="state">Loading…</span>
+      </header>
+    </div>
+    <div id="titleRow">
+      <input
+        id="title"
+        autocapitalize="off"
+        autocorrect="off"
+        spellcheck="false"
+        placeholder="Untitled"
+      />
+    </div>
+
+    <input hidden id="file" type="file" accept="image/png,image/jpeg,image/webp,image/gif" />
+    <section id="blocks" hidden>
+      <input
+        id="findBlock"
+        autocapitalize="off"
+        autocorrect="off"
+        spellcheck="false"
+        placeholder="Find a block…"
+        aria-label="Find a block"
+      />
+      <div id="choices"></div>
+    </section>
+    <div id="editorPane">
+      <div id="noteFind" hidden role="search" aria-label="Find in note">
+        <input id="findText" placeholder="Find in note" aria-label="Find in note" aria-keyshortcuts="Meta+f Control+f" autocapitalize="off" spellcheck="false">
+        <output></output>
+        <button title="Previous (Shift+Enter)" aria-label="Previous match">↑</button>
+        <button title="Next (Enter)" aria-label="Next match">↓</button>
+        <button title="Close (Esc)" aria-label="Close find">×</button>
+      </div>
+      <div
+        id="edit"
+        autocapitalize="off"
+        autocorrect="off"
+        spellcheck="false"
+        contenteditable="true"
+      ></div>
+    </div>
+    <div id="tableTools" hidden role="group" aria-label="Table actions">
+      <button value="above">Insert row above</button>
+      <button value="below">Insert row below</button>
+      <button value="before">Insert column left</button>
+      <button value="after">Insert column right</button>
+      <hr>
+      <button value="right">Merge right</button>
+      <button value="down">Merge down</button>
+      <button value="split">Split cell</button>
+      <button value="header">Header row</button>
+      <label>Fill <input type="color" value="#dce6ff" aria-label="Cell fill"></label>
+      <button value="clear">Clear fill</button>
+      <hr>
+      <div id="tableSizing">
+        <label>Table <input id="tableWidth" type="range" min="20" max="100" value="100" aria-label="Table width"></label>
+        <input id="tableValue" type="number" aria-label="Table width value">
+        <select id="tableUnit" aria-label="Table width unit">
+          <option value="%">%</option>
+          <option value="px">px</option>
+        </select>
+      </div>
+      <hr>
+      <button value="deleteRow">Delete row</button>
+      <button value="deleteColumn">Delete column</button>
+      <button class="wide" value="deleteTable">Delete table…</button>
+    </div>
+    <div id="tagRow">
+      <button
+        id="pickTag"
+        title="Choose a tag"
+        aria-label="Choose a tag"
+        aria-controls="suggestions"
+        aria-haspopup="listbox"
+      >
+        <svg
+          width="20"
+          height="20"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+          stroke-linejoin="round"
+          stroke-linecap="round"
+        >
+          <path d="M12 21H5a2 2 0 0 1-2-2V10L11 2l8 8v3" />
+          <circle cx="11" cy="9" r="1.4" />
+          <path d="M18 15v7m-3.5-3.5h7" />
+        </svg>
+      </button>
+      <div id="tagEntry">
+        <input
+          id="tags"
+          role="combobox"
+          aria-label="Add tag"
+          aria-controls="suggestions"
+          aria-autocomplete="list"
+          aria-expanded="false"
+          autocomplete="off"
+          autocapitalize="off"
+          autocorrect="off"
+          spellcheck="false"
+          placeholder="Type to add…"
+        />
+      </div>
+      <div id="chips"></div>
+      <div id="suggestions" role="listbox" aria-label="Existing tags" hidden></div>
+    </div>
+  </main>
+  <div hidden id="tablePicker" role="group" aria-label="Insert table">
+    <div id="tableGrid"></div>
+    <output id="tableSize"></output>
+    <button id="customTable">Custom size…</button>
+  </div>
+  <div hidden id="imageFrame">
+    <div id="imageLayout" role="group" aria-label="Image layout">
+      <button data-wrap="inline" title="Inline" aria-label="Inline">
+        <svg viewBox="0 0 24 20" aria-hidden="true">
+          <rect x="8" y="5" width="8" height="10" rx="1" />
+          <path d="M2 2h20M2 14h3m14 0h3M2 18h20" />
+        </svg>
+      </button>
+      <button data-wrap="left" title="Image left · Wrap text on right" aria-label="Image left">
+        <svg viewBox="0 0 24 20" aria-hidden="true">
+          <rect x="2" y="2" width="9" height="11" rx="1" />
+          <path d="M15 3h7m-7 5h7m-7 5h7M2 18h20" />
+        </svg>
+      </button>
+      <button data-wrap="right" title="Image right · Wrap text on left" aria-label="Image right">
+        <svg viewBox="0 0 24 20" aria-hidden="true">
+          <rect x="13" y="2" width="9" height="11" rx="1" />
+          <path d="M2 3h7M2 8h7M2 13h7M2 18h20" />
+        </svg>
+      </button>
+      <button id="imageBorder" title="Toggle border" aria-label="Show border" aria-pressed="false">
+        <svg viewBox="0 0 24 20" aria-hidden="true">
+          <rect x="3" y="2.5" width="18" height="15" rx="2"/>
+          <path d="M7 6.5h10v7H7z" stroke-dasharray="2 3" stroke-width="1"/>
+        </svg>
+      </button>
+    </div>
+    <output id="imageDimensions"></output
+    ><button
+      id="imageGrip"
+      aria-label="Resize image"
+      title="Drag to resize · Double-click to reset"
+    ></button>
+  </div>
+  <dialog id="preferences" aria-labelledby="preferencesTitle">
+    <div id="prefRail">
+      <h2 id="preferencesTitle">Settings</h2>
+      <div id="prefTabs" role="tablist" aria-label="Settings categories" aria-orientation="vertical">
+        <button id="appearanceTab" role="tab" aria-controls="appearancePanel" aria-selected="true" tabindex="0">
+          <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 0 18V3a9 9 0 0 1 0 18M12 5h-2v14h2M8 6v12M6 8v8"/></svg>
+          Appearance
+        </button>
+        <button id="listTab" role="tab" aria-controls="listPanel" aria-selected="false" tabindex="-1">
+          <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h1m4 0h11M4 12h1m4 0h11M4 18h1m4 0h11"/></svg>
+          Note list
+        </button>
+        <button id="editorTab" role="tab" aria-controls="editorPanel" aria-selected="false" tabindex="-1">
+          <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 16 16 4l4 4L8 20H4zM13 7l4 4"/></svg>
+          Editor
+        </button>
+        <button id="importTab" role="tab" aria-controls="importPanel" aria-selected="false" tabindex="-1">
+          <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>
+          Import Markdown
+        </button>
+        <button id="syncTab" role="tab" aria-controls="syncPanel" aria-selected="false" tabindex="-1">
+          <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10a8 8 0 0 1 14-3l2 2m0-5v5h-5M20 14a8 8 0 0 1-14 3l-2-2m0 5v-5h5"/></svg>
+          Sync
+        </button>
+      </div>
+    </div>
+    <div id="prefContent">
+      <button id="prefClose" aria-label="Close settings">×</button>
+      <section id="appearancePanel" role="tabpanel" aria-labelledby="appearanceTab">
+        <h3 id="appearanceHeading">Appearance</h3>
+        <p>Choose a light theme for all Nevernote windows.</p>
+        <fieldset id="theme" aria-labelledby="appearanceHeading">
+          <label data-theme="indigo"><input type="radio" name="themeChoice" value="indigo" checked>Indigo</label>
+          <label data-theme="ocean"><input type="radio" name="themeChoice" value="ocean">Ocean</label>
+          <label data-theme="paper"><input type="radio" name="themeChoice" value="paper">Paper</label>
+          <label data-theme="rose"><input type="radio" name="themeChoice" value="rose">Rose</label>
+          <label data-theme="graphite"><input type="radio" name="themeChoice" value="graphite">Graphite</label>
+        </fieldset>
+      </section>
+      <section id="listPanel" role="tabpanel" aria-labelledby="listTab" hidden>
+        <h3 id="listHeading">Note list</h3>
+        <p>Set the order and details shown in the sidebar.</p>
+        <label
+          >Sort by<select id="sortNotes">
+            <option value="recent">Recent first</option>
+            <option value="modifiedDesc">Modified ↓</option>
+            <option value="modifiedAsc">Modified ↑</option>
+            <option value="createdDesc">Created ↓</option>
+            <option value="createdAsc">Created ↑</option>
+            <option value="title">Title (A–Z)</option>
+            <option value="titleDesc">Title (Z–A)</option>
+          </select></label
+        >
+        <label>Show text preview<input id="showPreview" type="checkbox" /></label>
+        <label>Show date<input id="showDate" type="checkbox" /></label>
+      </section>
+      <section id="editorPanel" role="tabpanel" aria-labelledby="editorTab" hidden>
+        <h3 id="editorHeading">Editor</h3>
+        <p>Choose the default text style for the note editor.</p>
+        <label
+          >Default font<select id="editorFont">
+            <option value="system-ui">System</option>
+            <option value="Georgia">Georgia</option>
+            <option value="monospace">Monospace</option>
+          </select></label
+        >
+        <label
+          >Text size<select
+            id="editorSize"
+            aria-label="Default text size"
+            title="Default text size"
+          ></select
+        ></label>
+        <label
+          >Line spacing<select id="editorSpacing">
+            <option value="1.4">Compact</option>
+            <option value="1.75">Normal</option>
+            <option value="2">Relaxed</option>
+          </select></label
+        >
+      </section>
+      <section id="importPanel" role="tabpanel" aria-labelledby="importTab" hidden>
+        <h3 id="importHeading">Import Markdown</h3>
+        <p>These tags are added to each imported note. Separate tags with commas or leave the field empty.</p>
+        <label>Default additional tags
+          <input id="defaultImportTags" type="text" placeholder="Comma-separated tags"
+            autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+        </label>
+      </section>
+      <section id="syncPanel" role="tabpanel" aria-labelledby="syncTab" hidden>
+        <h3 id="syncHeading">Sync</h3>
+        <p>Configure the connection used when you click Sync.</p>
+        <div class="syncRow">
+          AWS Lambda or encrypted folder<button id="manageSync">Configure…</button>
+        </div>
+      </section>
+      <footer>
+        <output id="prefStatus" aria-live="polite">Changes save automatically.</output
+        ><button id="prefReset">Restore defaults</button>
+      </footer>
+    </div>
+  </dialog>
+  <dialog id="remote" aria-labelledby="remoteTitle">
+    <fieldset id="remoteFields">
+      <header>
+        <h2 id="remoteTitle">AWS Lambda sync</h2>
+        <button id="dismiss" style="margin-left: auto" aria-label="Close">×</button>
+      </header>
+      <label
+        >Function name<input
+          id="functionName"
+          placeholder="nevernote-sync"
+          autocomplete="off"
+          spellcheck="false"
+      /></label>
+      <div class="pair">
+        <label>AWS Region<input id="region" placeholder="us-east-1" /></label
+        ><label>AWS CLI profile<input id="profile" placeholder="default" /></label>
+      </div>
+      <label
+        >Shared encryption key<input
+          id="shared"
+          type="password"
+          autocomplete="off"
+          placeholder="32 bytes, Base64 encoded"
+      /></label>
+      <button id="folderMode">Use encrypted folder sync instead</button>
+      <p>
+        Uses your local AWS CLI credentials. The key stays in macOS Keychain. Notes are encrypted in
+        transit and readable in S3. The newest edit wins, including deletions.
+      </p>
+      <output id="feedback" aria-live="polite"></output>
+      <header>
+        <button id="probe">Test connection</button><button id="storeConfig">Save settings</button
+        ><button class="primary" id="runSync">Sync now</button>
+      </header>
+    </fieldset>
+  </dialog>
+  <dialog id="modal">
+    <h2 id="label"></h2>
+    <div id="fields"></div>
+    <header>
+      <button id="cancel">Cancel</button><button class="primary" id="ok">Insert</button>
+    </header>
+  </dialog>
+  <script>
+    /*bundle*/
+  </script>
+</html>

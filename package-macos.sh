@@ -1,0 +1,24 @@
+#!/bin/sh
+set -eu
+cargo build --release
+dest=dist/Nevernote.app/Contents
+mkdir -p "$dest/MacOS" "$dest/Resources"
+cp assets/Nevernote.icns "$dest/Resources/Nevernote.icns"
+cp target/release/nevernote "$dest/MacOS/nevernote.new"
+chmod +x "$dest/MacOS/nevernote.new"
+mv -f "$dest/MacOS/nevernote.new" "$dest/MacOS/nevernote"
+cat > "$dest/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>nevernote</string>
+<key>CFBundleIconFile</key><string>Nevernote.icns</string>
+<key>CFBundleName</key><string>Nevernote</string>
+<key>CFBundleIdentifier</key><string>local.nevernote.desktop</string>
+<key>CFBundleVersion</key><string>2</string>
+<key>CFBundleShortVersionString</key><string>0.1.0</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>NSHighResolutionCapable</key><true/>
+</dict></plist>
+PLIST
+codesign --force --sign - dist/Nevernote.app
+touch dist/Nevernote.app

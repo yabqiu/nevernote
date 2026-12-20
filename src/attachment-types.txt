@@ -1,0 +1,1 @@
+zip rar 7z tar gz bz2 xz pdf doc docx ppt pptx xls xlsx odt ods odp rtf csv txt epub mp3 wav m4a mp4 mov avi webm jar launch

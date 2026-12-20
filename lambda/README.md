@@ -1,0 +1,10 @@
+# Nevernote private sync
+
+Use one stack per person. The app invokes Lambda via AWS CLI v2 with IAM credentials. No public HTTP endpoint is required. The client needs an AWS CLI profile with only `lambda:InvokeFunction` on the output FunctionArn. Use a separate deployment profile.
+
+1. Generate a random 32-byte key locally with a password manager or `openssl rand -base64 32`. Store the Base64 string as plaintext secret content (no JSON wrapper) in AWS Secrets Manager in the deployment region using its default managed key. Keep a secure copy for your devices.
+2. From the repository root, with AWS SAM CLI and Docker installed, run `sam build --use-container` then `sam deploy --guided`. Provide the secret ARN as KeySecretArn, not the secret value. Deployment creates billable resources. Set up the restricted client profile separately.
+3. Install AWS CLI v2 at /opt/homebrew/bin/aws or /usr/local/bin/aws. Sign in to the client profile. In Nevernote choose Sync, enter nevernote-sync, the deployment region, profile and key. Test connection checks authenticated encryption and S3 bucket access without writing data. Save settings stores the key in macOS Keychain. Sync now is manual and uses the current fields.
+4. The newest timestamp wins per note, including deletions. Equal timestamps are skipped. Keep device clocks synchronized. Concurrent index updates fail safely and require a retry. After a partial failure, completed uploads remain in S3.
+5. Each changed note uses a separate invocation. The encrypted request must fit 6,000,000 bytes (roughly 4.49 MB JSON before encryption, including Base64 attachments). Larger notes need smaller attachments. No multipart transfer.
+6. S3 contains readable JSON and an index. Older objects including deleted content remain until explicitly removed. Do not expire objects just by age, because unchanged notes can still reference them. Stack deletion retains the bucket. A change of secret requires refreshing the Lambda execution environments and updating each client.

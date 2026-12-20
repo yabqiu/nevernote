@@ -1,0 +1,307 @@
+import { terraform, isTerraform } from './terraform.js';
+import { setupFormat } from './format-code.js';
+import hl from 'highlight.js/lib/common';
+import scala from 'highlight.js/lib/languages/scala';
+hl.registerLanguage('scala', scala);
+hl.registerLanguage('terraform', terraform);
+
+export function codeLanguage(pre) {
+  const code = pre.querySelector('code');
+  return code
+    ? code.className.match(/language-([\w+#.-]+)/)?.[1] || 'plaintext'
+    : pre.dataset.language || 'plaintext';
+}
+
+export function highlight(pre, language, source) {
+  const code = document.createElement('code');
+  code.className = 'language-' + language;
+  if (hl.getLanguage(language)) code.innerHTML = hl.highlight(source, { language }).value;
+  else code.textContent = source;
+  if (!source) code.append(document.createElement('br'));
+  pre.replaceChildren(code);
+}
+
+// WebKit may leave the first line as a bare text node and wrap later lines in divs.
+function fences(edit, selection) {
+  if (!edit.textContent.includes('```')) return false;
+  let start,
+    language,
+    lines,
+    changed = false;
+  for (const node of Array.from(edit.childNodes)) {
+    const plain =
+      node.nodeType === Node.TEXT_NODE ||
+      (node.nodeType === Node.ELEMENT_NODE &&
+        node.matches('div:not([class]),p,br') &&
+        !node.querySelector('div,p,table,img,input,pre,br:not(:only-child)'));
+    if (!plain) {
+      start = null;
+      continue;
+    }
+    const text = node.textContent.replaceAll('\u00a0', ' ');
+    if (!start) {
+      const match = text.match(/^\s*```([\w+#.-]*)[ \t]*$/);
+      if (match) {
+        start = node;
+        language = match[1] || 'plaintext';
+        lines = [];
+      }
+      continue;
+    }
+    if (text.trim() !== '```') {
+      lines.push(text);
+      continue;
+    }
+    const block = document.createRange();
+    block.setStartBefore(start);
+    block.setEndAfter(node);
+    if (
+      !selection ||
+      !block.intersectsNode(selection.startContainer) ||
+      selection.startContainer === edit
+    ) {
+      const pre = document.createElement('pre');
+      highlight(pre, language, lines.join('\n'));
+      block.deleteContents();
+      block.insertNode(pre);
+      if (!pre.nextSibling) pre.insertAdjacentHTML('afterend', '<p><br></p>');
+      changed = true;
+    }
+    start = null;
+  }
+  return changed;
+}
+
+// Paint over stale token colors without replacing any editable nodes. This keeps
+// WebKit's caret, composition range and native undo history intact while typing.
+const colors = ['base', 'keyword', 'string', 'number', 'comment'];
+function clearLive() {
+  for (const color of colors) CSS.highlights?.delete('live-' + color);
+}
+function paintLive(pre) {
+  clearLive();
+  const language = pre.dataset.language;
+  if (!CSS.highlights || !hl.getLanguage(language)) return;
+  const layers = colors.map((name) => {
+    const layer = new Highlight();
+    CSS.highlights.set('live-' + name, layer);
+    return layer;
+  });
+  // A line break inserted by the editor may be a BR instead of a newline.
+  const walker = document.createTreeWalker(pre, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+  const parts = [];
+  let source = '';
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (node.nodeName === 'BR') source += '\n';
+    if (node.nodeType !== Node.TEXT_NODE) continue;
+    parts.push({ node, start: source.length });
+    source += node.data;
+  }
+  const parsed = document.createElement('code');
+  parsed.innerHTML = hl.highlight(source, { language }).value;
+  const tokens = document.createTreeWalker(parsed, NodeFilter.SHOW_TEXT);
+  let offset = 0,
+    index = 0;
+  for (let token = tokens.nextNode(); token; token = tokens.nextNode()) {
+    const end = offset + token.length;
+    const parent = token.parentElement;
+    const layer = parent.closest('.hljs-comment')
+      ? 4
+      : parent.closest('.hljs-keyword,.hljs-type')
+        ? 1
+        : parent.closest('.hljs-string,.hljs-title')
+          ? 2
+          : parent.closest('.hljs-number,.hljs-built_in')
+            ? 3
+            : 0;
+    while (index < parts.length) {
+      const { node, start } = parts[index];
+      if (start >= end) break;
+      const from = Math.max(0, offset - start),
+        to = Math.min(node.length, end - start);
+      if (from < to) {
+        const range = document.createRange();
+        range.setStart(node, from);
+        range.setEnd(node, to);
+        layers[layer].add(range);
+      }
+      if (start + node.length > end) break;
+      index++;
+    }
+    offset = end;
+  }
+}
+
+export function codeBlocks(edit, save) {
+  let dirty = null,
+    updating = false;
+  function current() {
+    const node = getSelection().anchorNode;
+    return (node?.nodeType === 1 ? node : node?.parentElement)?.closest('pre');
+  }
+  function refresh() {
+    const selection = getSelection();
+    const inside =
+      document.activeElement === edit &&
+      selection.rangeCount &&
+      edit.contains(selection.anchorNode);
+    if (inside && !selection.isCollapsed) return;
+    let changed = false;
+    if (dirty && (!inside || current() !== dirty)) {
+      if (edit.contains(dirty)) {
+        const language = dirty.dataset.language || 'plaintext';
+        highlight(
+          dirty,
+          language,
+          dirty.innerText.replace(/\n$/, (m) => (dirty.lastChild?.nodeName === 'BR' ? '' : m)),
+        );
+        changed = true;
+      }
+      clearLive();
+      dirty = null;
+    }
+    if (fences(edit, inside ? selection.getRangeAt(0) : null) || changed) save();
+  }
+  function markDirty() {
+    if (updating) return;
+    const pre = current();
+    if (!pre || !edit.contains(pre)) return;
+    pre.dataset.language = codeLanguage(pre);
+    dirty = pre;
+  }
+  edit.addEventListener('beforeinput', markDirty);
+  function updateLive(event) {
+    if (updating) return;
+    if (event.inputType === 'historyUndo' || event.inputType === 'historyRedo') {
+      if (!dirty && current()?.querySelector('code')) return;
+    }
+    markDirty();
+    if (!event.isComposing && dirty && current() === dirty) paintLive(dirty);
+  }
+  edit.addEventListener('input', updateLive);
+  edit.addEventListener('compositionend', updateLive);
+  edit.addEventListener('blur', refresh);
+  document.addEventListener('selectionchange', () => {
+    if (document.activeElement === edit) refresh();
+  });
+  edit.addEventListener('keydown', (e) => {
+    const pre = current();
+    if (!pre || e.isComposing) return;
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      document.execCommand('insertLineBreak');
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      if (!pre.nextSibling) pre.insertAdjacentHTML('afterend', '<p><br></p>');
+      getSelection().collapse(pre.nextSibling, 0);
+    } else if (e.key === 'Tab' && !e.shiftKey) {
+      e.preventDefault();
+      document.execCommand('insertText', false, '    ');
+    }
+  });
+  // Do not re-highlight dialog edits on blur. That would detach WebKit's undo nodes.
+  return (apply) => {
+    updating = true;
+    try {
+      apply();
+    } finally {
+      updating = false;
+    }
+  };
+}
+
+// Short examples often score higher in unrelated grammars. Prefer distinctive
+// declarations, then let highlight.js compare the locally bundled languages.
+function detectLanguage(text) {
+  const sample = text.slice(0, 6000);
+  if (!sample.trim()) return 'plaintext';
+  if (isTerraform(sample)) return 'terraform';
+  if (/^\s*(?:(?:case\s+)?object\s+\w+|case\s+class\s+\w+|(?:import|package)\s+scala\.|@main\s+def\s+|def\s+\w+\([^)]*\)\s*(?::[^\n=]+)?\s*=)/m.test(sample)) return 'scala';
+  if (/^\s*(?:select\s+.+?\s+from\b|insert\s+into\b|create\s+table\b|update\s+\S+\s+set\b|delete\s+from\b)/is.test(sample)) return 'sql';
+  if (/\b(?:using System\b|Console\.WriteLine\s*\(|namespace\s+\w+\s*;)/.test(sample)) return 'csharp';
+  if (/^\s*<(?:!doctype\s+html|html\b)/i.test(sample)) return 'html';
+  if (/^\s*<(?:\?xml\s|!--|[\w:.-]+[\s/>])/i.test(sample)) return 'xml';
+  if (/^\s*(?:async\s+)?def\s+\w+\s*\(.*\).*:\s*(?:#.*)?$/m.test(sample)) return 'python';
+  if (/^\s*(?:pub\s+)?(?:async\s+)?fn\s+\w+\s*\(/m.test(sample)) return 'rust';
+  if (/\bstd::|#\s*include\s*<(?:iostream|vector|string|map)>/.test(sample)) return 'cpp';
+  if (/^\s*#\s*include\s*<\w+\.h>|^\s*int\s+main\s*\(/m.test(sample)) return 'c';
+  if (/\b(?:public\s+class\s+\w+|System\.out\.print|import\s+java\.)/.test(sample)) return 'java';
+  if (/^\s*(?:export\s+)?(?:const|let|var)\s+\w+\s*=|\bconsole\.log\(/m.test(sample))
+    return 'javascript';
+  if (/^\s*[{[]/.test(sample)) {
+    try {
+      JSON.parse(sample);
+      return 'json';
+    } catch {
+      // An incomplete object may still be valid in another language.
+    }
+  }
+  const guess = hl.highlightAuto(sample);
+  return guess.relevance >= 2 && guess.language ? guess.language : 'plaintext';
+}
+
+export function setupCodeEditor(existing) {
+  const field = document.getElementById('source');
+  const select = document.getElementById('lang');
+  const preview = document.getElementById('codePreview');
+  const status = document.getElementById('codeDetection');
+  const code = existing?.querySelector('code');
+  const language =
+    existing && (code?.className.includes('language-') || existing.dataset.language)
+      ? codeLanguage(existing)
+      : 'auto';
+  const languages = [...hl.listLanguages(), 'html'].sort();
+  if (language !== 'auto' && !languages.includes(language)) languages.unshift(language);
+  select.add(new Option('Auto-detect', 'auto'));
+  for (const lang of languages) select.add(new Option(lang, lang));
+  select.value = language;
+  field.value = code?.textContent ?? existing?.innerText ?? '';
+  let timer, detected, lastSource;
+  function resolve() {
+    if (select.value !== 'auto') return select.value;
+    if (lastSource !== field.value) {
+      lastSource = field.value;
+      detected = detectLanguage(lastSource);
+    }
+    return detected;
+  }
+  function align() {
+    preview.scrollTop = field.scrollTop;
+    preview.scrollLeft = field.scrollLeft;
+  }
+  function paint() {
+    clearTimeout(timer);
+    const lang = resolve();
+    status.textContent =
+      select.value !== 'auto'
+        ? ''
+        : !field.value.trim()
+          ? 'Type or paste code'
+          : lang === 'plaintext'
+            ? 'No match · Plain text'
+            : 'Detected: ' + lang;
+    renderTokens(lang);
+  }
+  function renderTokens(lang) {
+    if (lang !== 'plaintext' && hl.getLanguage(lang))
+      preview.innerHTML = hl.highlight(field.value, { language: lang }).value;
+    else preview.textContent = field.value;
+    preview.append('\n');
+    align();
+  }
+  field.onscroll = align;
+  field.oninput = () => {
+    if (select.value !== 'auto') return paint();
+    clearTimeout(timer);
+    renderTokens(detected || 'plaintext');
+    timer = setTimeout(paint, 150);
+  };
+  select.onchange = paint;
+  setupFormat(field, resolve, paint, status);
+  document
+    .getElementById('modal')
+    .addEventListener('close', () => clearTimeout(timer), { once: true });
+  paint();
+  field.focus();
+  return resolve;
+}

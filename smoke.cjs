@@ -1,0 +1,1401 @@
+const { chromium } = require('playwright'),
+  fs = require('fs'),
+  assert = require('assert');
+(async () => {
+  const b = await chromium.launch({ channel: 'chrome' });
+  try {
+    const p = await b.newPage();
+    p.setDefaultTimeout(3000);
+    p.on('pageerror', console.error);
+    await p.evaluate(
+      () =>
+        (window.ipc = {
+          notes: {},
+          postMessage(m) {
+            const v = JSON.parse(m);
+            window.last = v;
+            if (['preferences', 'setPreferences'].includes(v.op)) {
+              if (v.prefs) this.prefs = v.prefs;
+              queueMicrotask(() => receive({ op: v.op, data: this.prefs || {} }));
+              return;
+            }
+            if (['settings', 'configure', 'test'].includes(v.op)) {
+              queueMicrotask(() => receive({ op: v.op, data: v.op === 'configure' ? v : {} }));
+              return;
+            }
+            if (v.op === 'formatCode') {
+              window.formatRequest = v;
+              return;
+            }
+            if (v.op === 'saveAttachment') { window.attachment = v; return; }
+            if (v.op === 'resolveImages') {
+              window.paths = v.paths;
+              queueMicrotask(() => window.markdownReply(v.paths.map(()=>window.images || {}),true));
+              return;
+            }
+            if (v.op === 'openNote') {
+              window.opened = v;
+              return;
+            }
+            if (v.op === 'save') Object.assign(this.notes, v.notes);
+            if (v.op === 'search') {
+              const matches = Object.keys(this.notes).filter((k) =>
+                ['title', 'tags', 'text'].some((field) =>
+                  this.notes[k][field]?.toLowerCase().includes(v.query),
+                ),
+              );
+              queueMicrotask(() => receive({ op: 'search', data: { query: v.query, matches } }));
+              return;
+            }
+            queueMicrotask(() => receive({ data: v.op === 'load' ? {} : null }));
+          },
+        }),
+    );
+    await p.context().setOffline(true);
+    p.setDefaultTimeout(6000);
+    await p.setContent(
+      fs
+        .readFileSync('src/index.html', 'utf8')
+        .replace('/*bundle*/', () => fs.readFileSync('src/bundle.js', 'utf8')),
+    );
+    assert(await p.isVisible('#overview'));
+    assert(await p.isHidden('#notePane'));
+    assert.equal(await p.innerText('#totalNotes'), '0');
+    assert.equal(await p.locator('#list b').count(), 0);
+    await p.evaluate(() => noteChanges({
+      a:{title:'Alpha',time:1,text:'',tags:'Dev, dev, Tools'},
+      b:{title:'Beta',time:2,text:'',tags:'DEV'},
+      c:{title:'Gamma',time:3,text:'',tags:''},
+      d:{deleted:true,time:4}
+    }));
+    assert.deepEqual(await p.locator('#overview dd').allTextContents(), ['3','2','1']);
+    assert.equal(await p.innerText('#topTags button:first-child small'),'2');
+    await p.click('#topTags button:first-child');
+    assert.equal(await p.locator('#list b').count(),2);
+    await p.click('#list b:text-is("Alpha")');
+    assert(await p.isHidden('#overview'));
+    assert.equal(await p.inputValue('#title'),'Alpha');
+    await p.click('#count');
+    assert(await p.isVisible('#overview'));
+    assert.equal((await p.inputValue('#search')).toLowerCase(),'#dev');
+    assert.equal(await p.locator('#list .active').count(),0);
+    await p.evaluate(() => noteChanges(Object.fromEntries(Array.from({length:40}, (_,i) =>
+      ['test'+i, {title:'Test '+i,time:10+i,text:'',tags:'Dev'}]))));
+    await p.click('#list b:text-is("Alpha")');
+    await p.click('#edit');
+    const pos = await p.locator('#list').evaluate(el=>el.scrollTop);
+    assert(pos>0);
+    await p.keyboard.press('Meta+1');
+    assert(await p.isVisible('#overview'));
+    assert.equal(await p.locator('#list').evaluate(el=>el.scrollTop),pos);
+    assert.equal((await p.inputValue('#search')).toLowerCase(),'#dev');
+    await p.click('#clearSearch');
+    await p.click('#list b:text-is("Alpha")');
+    await p.evaluate(() => receive({op:'load',data:{}}));
+    assert(await p.isHidden('#bar'));
+    assert(await p.isVisible('#noteDates'));
+    assert.equal(await p.locator('#del').count(), 0);
+    const titleTop = (await p.locator('#title').boundingBox()).y;
+    for (const target of ['#title', '#tags', '#search']) {
+      await p.click('#edit');
+      await p.waitForSelector('#bar');
+      assert(await p.isHidden('#noteDates'));
+      assert((await p.locator('#bar').boundingBox()).y < titleTop);
+      assert.equal((await p.locator('#title').boundingBox()).y, titleTop);
+      await p.click(target);
+      await p.waitForSelector('#bar', { state: 'hidden' });
+      assert(await p.isVisible('#noteDates'));
+      assert(await p.isVisible('#state'));
+      assert.equal((await p.locator('#title').boundingBox()).y, titleTop);
+    }
+    for (const selector of ['#title', '#tags', '#search', '#edit']) {
+      const field = p.locator(selector);
+      assert.equal(await field.getAttribute('autocapitalize'), 'off');
+      assert.equal(await field.getAttribute('autocorrect'), 'off');
+      await field.fill('');
+      await field.pressSequentially('abc');
+      assert.equal(
+        selector === '#edit' ? await field.innerText() : await field.inputValue(),
+        'abc',
+      );
+      await field.fill('');
+    }
+    await p.click('#edit');
+    await p.keyboard.insertText('Draft');
+    await p.keyboard.press('Meta+z');
+    assert.equal((await p.innerText('#edit')).trim(), '');
+    await p.keyboard.press('Meta+Shift+z');
+    assert.equal(await p.innerText('#edit'), 'Draft');
+    await p.evaluate(() => {
+      const data = new DataTransfer();
+      data.setData('text/html', '<b>Example</b>');
+      document
+        .querySelector('#edit')
+        .dispatchEvent(
+          new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }),
+        );
+    });
+    assert.equal(await p.innerText('#edit b'), 'Example');
+    await p.keyboard.press('Meta+z');
+    assert.equal(await p.innerText('#edit'), 'Draft');
+    await p.click('#title');
+    await p.keyboard.insertText('Title');
+    await p.keyboard.press('Meta+z');
+    assert.equal(await p.inputValue('#title'), '');
+    await p.keyboard.press('Meta+Shift+z');
+    assert.equal(await p.inputValue('#title'), 'Title');
+    await p.keyboard.press('Meta+a');
+    await p.keyboard.press('Meta+c');
+    await p.click('#tags');
+    await p.keyboard.press('Meta+v');
+    assert.equal(await p.inputValue('#tags'), 'Title');
+    await p.keyboard.press('Meta+a');
+    await p.keyboard.press('Meta+x');
+    assert.equal(await p.inputValue('#tags'), '');
+    await p.click('#edit');
+    await p.keyboard.press('Meta+a');
+    await p.keyboard.press('Meta+v');
+    assert.equal(await p.innerText('#edit'), 'Title');
+    await p.fill('#title', 'First');
+    await p.fill('#tags', 'Dev, test');
+    await p.fill('#edit', '中文内容');
+    await p.click('#add');
+    await p.fill('#title', 'Second');
+    await p.click('#pickTag');
+    const menu = await p.locator('#suggestions').boundingBox();
+    const footer = await p.locator('#tagRow').boundingBox();
+    assert(menu.y + menu.height <= footer.y + 1);
+    assert(footer.y > (await p.locator('#edit').boundingBox()).y);
+    await p.click('#suggestions button:has-text("Dev")');
+    assert.equal(await p.innerText('#chips button'), 'Dev ×');
+    await p.click('#chips button');
+    await p.fill('#tags', 'de');
+    await p.keyboard.press('ArrowDown');
+    await p.keyboard.press('Enter');
+    assert.equal(await p.innerText('#chips button'), 'Dev ×');
+    await p.fill('#tags', 'DEV');
+    await p.keyboard.press('Enter');
+    assert.equal(await p.locator('#chips button').count(), 1);
+    await p.click('#chips button');
+    await p.fill('#tags', '项目 笔记');
+    await p.keyboard.press('Enter');
+    assert.equal(await p.locator('#chips button').count(), 1);
+    await p.keyboard.press('Backspace');
+    assert.equal(await p.locator('#chips button').count(), 0);
+    await p.fill(
+      '#edit',
+      'Developer guide ' + 'a'.repeat(140) + '文字 前后 ' + 'b'.repeat(100) + '更多文字 <img> C++',
+    );
+    await p.fill('#search', '文字');
+    assert.equal(await p.locator('.snippets mark').count(), 1);
+    assert.equal(await p.locator('.snippets button').count(), 1);
+    assert.equal(await p.innerText('.result span'), '2');
+    assert.doesNotMatch(await p.innerText('.snippets'), /更多文字/);
+    assert.match(await p.innerText('.snippets'), /前后/);
+    assert.equal(await p.locator('.snippets img').count(), 0);
+    await p.click('.toggleHits');
+    assert(await p.isHidden('.snippets'));
+    await p.click('.toggleHits');
+    await p.fill('#search', 'C++');
+    assert.equal(await p.innerText('.snippets mark'), 'C++');
+    await p.fill('#search', 'iRs');
+    assert.equal(await p.innerText('#list b mark'), 'irs');
+    await p.fill('#search', '');
+    for (const [query, expected] of [
+      ['IRs', ['First']],
+      ['中文', ['First']],
+      ['esT', ['First']],
+      ['dev', ['First', 'Second']],
+      ['#DE', []],
+      ['#dEv', ['First']],
+      ['#Developer', []],
+      ['#Second', []],
+      ['#', []],
+      ['#eco', []],
+      ['missing', []],
+      ['', ['First', 'Second']],
+    ]) {
+      await p.fill('#search', query);
+      assert.deepEqual((await p.locator('#list b').allTextContents()).sort(), expected);
+    }
+    await p.fill('#search', '#Dev');
+    await p.click('#clearSearch');
+    assert(await p.isHidden('#clearSearch'));
+    assert(await p.evaluate(() => document.activeElement.id === 'search'));
+    for (const order of ['title', 'titleDesc', 'createdAsc', 'createdDesc', 'modifiedAsc', 'modifiedDesc', 'recent']) {
+      await p.selectOption('#listSort', order);
+      assert.equal(await p.inputValue('#sortNotes'), order);
+      const ascending = order === 'title' || order.endsWith('Asc');
+      assert.deepEqual(await p.locator('#list b').allTextContents(), ascending ? ['First', 'Second'] : ['Second', 'First']);
+    }
+    await p.fill('#search', '中文');
+    assert.equal(await p.locator('#list b').innerText(), 'First');
+    await p.fill('#search', '');
+    assert.equal(await p.locator('#filter').count(), 0);
+    await p.fill('#search', '#');
+    assert.equal(await p.locator('#searchTags button').count(), 2);
+    await p.fill('#search', '#dE');
+    assert.equal(await p.innerText('#searchTags span'), 'Dev');
+    await p.keyboard.press('ArrowDown');
+    await p.keyboard.press('Enter');
+    assert.equal(await p.inputValue('#search'), '#Dev');
+    assert.equal(await p.innerText('#list b'), 'First');
+    assert(await p.isHidden('#searchTags'));
+    await p.fill('#search', '#es');
+    await p.click('#searchTags button');
+    assert.equal(await p.inputValue('#search'), '#test');
+    await p.fill('#search', '#');
+    await p.keyboard.press('Escape');
+    assert(await p.isHidden('#searchTags'));
+    assert.equal(await p.inputValue('#search'), '#');
+    await p.fill('#search', '#test');
+    assert.equal(await p.locator('#list b').innerText(), 'First');
+    assert.doesNotMatch(await p.innerText('#list'), /#dev|#test/i);
+    assert.equal((await p.innerText('#list')).trim(), 'First');
+    assert.equal(await p.locator('#list :is(mark,small,.snippets,.toggleHits)').count(),0);
+    await p.evaluate(() => receive({op:'search',data:{query:'test',matches:[]}}));
+    assert.equal(await p.innerText('#list b'), 'First');
+    await p.click('#list b');
+    await p.click('#edit');
+    assert(await p.isDisabled('#tableActions'));
+    await p.click('#table');
+    await p.keyboard.press('ArrowRight');
+    assert.equal(await p.innerText('#tableSize'), '2 × 1');
+    await p.keyboard.press('Escape');
+    assert(await p.isHidden('#tablePicker'));
+    await p.click('#table');
+    const cell = p.locator('#tableGrid [data-col="3"][data-row="5"]');
+    await cell.hover();
+    assert.equal(await p.innerText('#tableSize'), '3 × 5');
+    assert.equal(await p.locator('#tableGrid .chosen').count(), 15);
+    await cell.click();
+    assert.equal(await p.locator('#edit tr').count(), 5);
+    assert.equal(await p.locator('#edit tr:first-child td').count(), 3);
+    for (const k of ['flow', 'code']) {
+      await p.click('#' + k);
+      if (k === 'code') {
+        await p.selectOption('#lang', 'rust');
+        await p.fill('#source', 'fn main() {}');
+      }
+      await p.click('#ok');
+    }
+    assert.equal(await p.locator('td').count(), 15);
+    assert(await p.locator('#edit .hljs-keyword').count());
+    assert((await p.innerText('#edit')).includes('Publish'));
+    await p.click('#add');
+    await p.fill('#edit', 'Before');
+    await p.keyboard.press('Enter');
+    await p.click('#code');
+    assert.equal(await p.inputValue('#lang'), 'auto');
+    await p.fill('#source','def check():\n    return 42');
+    await p.waitForSelector('#codePreview .hljs-keyword');
+    assert.equal(await p.innerText('#codeDetection'),'Detected: python');
+    assert.equal(await p.textContent('#codePreview .hljs-number'),'42');
+    await p.selectOption('#lang','java');
+    await p.fill('#source','public class Test {}');
+    await p.click('#ok');
+    await p.click('#edit pre .hljs-keyword');
+    await p.click('#code');
+    assert.equal(await p.inputValue('#source'),'public class Test {}');
+    assert.equal(await p.inputValue('#lang'),'java');
+    assert.equal(await p.textContent('#codePreview'), 'public class Test {}\n');
+    await p.selectOption('#lang','auto');
+    await p.fill('#source','#include <iostream>\nint main() { return 0; }');
+    await p.waitForFunction(()=>document.querySelector('#codeDetection').textContent==='Detected: cpp');
+    assert.equal(await p.locator('#codePreview iostream').count(),0);
+    const xml = '<configurations><conf name="test"/></configurations><dependencies><!-- test --><dependency/></dependencies>';
+    await p.fill('#source',xml);
+    await p.click('#formatCode');
+    assert.match(await p.inputValue('#source'), /<configurations>\n  <conf/);
+    assert.match(await p.inputValue('#source'), /<dependencies>\n  <!-- test -->/);
+    assert(await p.locator('#codePreview .hljs-tag').count());
+    await p.fill('#source','<bad><tag></bad>');
+    await p.click('#formatCode');
+    assert.equal(await p.inputValue('#source'),'<bad><tag></bad>');
+    assert.match(await p.innerText('#codeDetection'), /Cannot format/);
+    await p.fill('#source','const abc={id:1}');
+    await p.keyboard.press('Alt+Shift+f');
+    await p.waitForFunction(()=>document.querySelector('#source').value.includes('const abc = { id: 1 }'));
+    await p.fill('#source','resource "aws_instance" "demo" {\n  count = 2 # servers\n  name = "web-${var.env}"\n}');
+    await p.waitForFunction(()=>document.querySelector('#codeDetection').textContent==='Detected: terraform');
+    assert.equal(await p.innerText('#codePreview .hljs-comment'),'# servers');
+    assert.equal(await p.innerText('#codePreview .hljs-number'),'2');
+    await p.selectOption('#lang','terraform');
+    await p.click('#formatCode');
+    assert.equal(await p.evaluate(()=>window.formatRequest.lang),'terraform');
+    await p.evaluate(()=>receive({op:'formatCode',request:window.formatRequest.request,data:window.formatRequest.source}));
+    await p.selectOption('#lang','auto');
+    await p.fill('#source','object Demo{val x=1}');
+    await p.waitForFunction(()=>document.querySelector('#codeDetection').textContent==='Detected: scala');
+    assert(await p.locator('#codePreview .hljs-keyword').count());
+    await p.selectOption('#lang','scala');
+    await p.click('#formatCode');
+    await p.fill('#source','object Changed {}');
+    await p.evaluate(()=>receive({op:'formatCode',request:window.formatRequest.request,data:'object Demo { val x = 1 }'}));
+    assert.equal(await p.inputValue('#source'),'object Changed {}');
+    await p.selectOption('#lang','sql');
+    await p.fill('#source','select a,b from demo where a=1');
+    await p.click('#formatCode');
+    assert.match(await p.inputValue('#source'),/SELECT[\s\S]*FROM/);
+    await p.selectOption('#lang','json');
+    await p.fill('#source','{"id":1}');
+    await p.click('#formatCode');
+    assert.match(await p.inputValue('#source'),/"id": 1/);
+    await p.fill('#source','discard');
+    await p.click('#cancel');
+    await p.click('#edit pre');
+    await p.click('#code');
+    assert.equal(await p.inputValue('#source'),'public class Test {}');
+    await p.selectOption('#lang','python');
+    await p.fill('#source','def test():\n    return 1 < 2');
+    await p.click('#ok');
+    assert.equal(await p.locator('#edit pre').count(),1);
+    assert.equal(await p.textContent('#edit pre code.language-python'),'def test():\n    return 1 < 2');
+    assert.match(await p.innerText('#edit'),/Before/);
+    await p.keyboard.press('Meta+z');
+    assert.equal(await p.textContent('#edit pre'),'public class Test {}');
+    await p.click('#add');
+    await p.fill('#title','Block boundaries');
+    await p.evaluate(() => {
+      document.querySelector('#edit').innerHTML =
+        '<p>Before</p>\n<pre><code>int main {\n}\n</code></pre>\n<p>Mac 下 gcc 编译 cpp 代码问题</p>\n<pre><code>gcc main.cpp\n</code></pre>';
+    });
+    const updatedCode = 'int main {\n  return 0;\n}\n';
+    for (const language of ['plaintext', 'cpp']) {
+      await p.locator('#edit pre').first().click();
+      await p.click('#code');
+      await p.selectOption('#lang', language);
+      await p.fill('#source', updatedCode);
+      await p.click('#ok');
+      await p.click('#title');
+      assert.equal(await p.locator('#edit pre').count(),2);
+      assert.equal(await p.locator('#edit pre').first().textContent(),updatedCode);
+      assert.equal(await p.locator('#edit pre + p').first().textContent(),'Mac 下 gcc 编译 cpp 代码问题');
+    }
+    await p.click('#add');
+    await p.click('#list b:text-is("Block boundaries")');
+    assert.equal(await p.textContent('#edit pre code.language-cpp'), updatedCode);
+    await p.click('#add');
+    await p.fill('#title','Auto language');
+    await p.click('#edit');
+    await p.click('#code');
+    await p.fill('#source','fn main() {}');
+    await p.click('#ok');
+    assert.equal(await p.textContent('#edit code.language-rust'), 'fn main() {}');
+    await p.click('#add');
+    await p.fill('#title','Grid test');
+    await p.click('#edit');
+    await p.click('#table');
+    await p.click('#tableGrid [data-col="3"][data-row="2"]');
+    const cells = p.locator('#edit td');
+    const openTableMenu = async (target = p.locator('#edit tr:first-child > :first-child').first()) => {
+      await target.click({button:'right'});
+      await p.waitForSelector('#tableTools');
+    };
+    const tableAction = async action => {
+      await p.keyboard.press('Shift+F10');
+      await p.click('#tableTools button[value='+action+']');
+      assert(await p.isHidden('#tableTools'));
+    };
+    await cells.first().click();
+    assert(await p.isHidden('#tableTools'));
+    await openTableMenu(cells.last());
+    assert(await p.isDisabled('#tableTools button[value=right]'));
+    await p.keyboard.press('Escape');
+    assert(await p.isHidden('#tableTools'));
+    await cells.first().click();
+    await p.keyboard.type('Alpha');
+    await p.keyboard.press('Tab');
+    await p.keyboard.type('Beta');
+    await p.keyboard.press('Shift+Tab');
+    await p.click('#tableActions');
+    assert(await p.isVisible('#tableTools'));
+    assert(await p.isHidden('#tablePicker'));
+    await p.click('#tableActions');
+    assert(await p.isHidden('#tableTools'));
+    await p.click('#tableActions');
+    await p.click('#tableTools button[value=right]');
+    assert(await p.isHidden('#tableTools'));
+    assert.equal(await cells.count(),5);
+    assert.match(await cells.first().innerText(),/Alpha[\s\S]*Beta/);
+    await p.keyboard.press('Meta+z');
+    assert.equal(await cells.count(),6);
+    await p.keyboard.press('Meta+Shift+z');
+    assert.equal(await cells.count(),5);
+    await cells.first().click();
+    await tableAction('split');
+    assert.equal(await cells.count(),6);
+    await tableAction('down');
+    assert.equal(await cells.first().getAttribute('rowspan'),'2');
+    await tableAction('below');
+    assert.equal(await p.locator('#edit tr').count(),3);
+    await tableAction('deleteRow');
+    await tableAction('after');
+    assert.equal(await cells.count(),7);
+    await tableAction('deleteColumn');
+    assert.equal(await cells.count(),5);
+    await cells.first().click();
+    await tableAction('split');
+    await tableAction('header');
+    assert.equal(await p.locator('#edit th').count(),3);
+    await openTableMenu();
+    await p.fill('#tableTools input[type=color]','#ff0000');
+    assert.equal(await p.locator('#columnWidth').count(),0);
+    const gridTable = p.locator('#edit table');
+    const full = (await gridTable.boundingBox()).width;
+    await openTableMenu();
+    const slider = await p.locator('#tableWidth').boundingBox();
+    await p.mouse.move(slider.x + slider.width / 2, slider.y + slider.height / 2);
+    await p.mouse.down();
+    await p.mouse.move(slider.x + slider.width * 0.6, slider.y + slider.height / 2, {steps:3});
+    const previewWidth = (await gridTable.boundingBox()).width;
+    assert(previewWidth < full && previewWidth > full * 0.5);
+    await p.mouse.up();
+    await openTableMenu();
+    await p.fill('#tableWidth','100');
+    await openTableMenu();
+    await p.fill('#tableWidth','65');
+    assert(Math.abs((await gridTable.boundingBox()).width - full * 0.65) < 2);
+    await p.keyboard.press('Meta+z');
+    assert(Math.abs((await gridTable.boundingBox()).width - full) < 2);
+    await p.keyboard.press('Meta+Shift+z');
+    assert(Math.abs((await gridTable.boundingBox()).width - full * 0.65) < 2);
+    await cells.last().click();
+    await p.keyboard.press('Tab');
+    assert.equal(await p.locator('#edit tr').count(),3);
+    await p.click('#add');
+    await p.click('#list b:text-is("Grid test")');
+    assert.equal(await p.locator('#edit th').first().evaluate(el=>el.style.backgroundColor),'rgb(255, 0, 0)');
+    await cells.first().click();
+    await openTableMenu();
+    assert.equal(await p.inputValue('#tableWidth'), '65');
+    await p.keyboard.press('Meta+Backslash');
+    const wide = (await gridTable.boundingBox()).width;
+    assert(Math.abs(wide - ((await p.locator('#edit').boundingBox()).width - 4) * 0.65) < 2);
+    await p.keyboard.press('Meta+Backslash');
+    await cells.first().click();
+    await openTableMenu();
+    await p.selectOption('#tableUnit','px');
+    assert(Math.abs((await gridTable.boundingBox()).width - full * 0.65) < 2);
+    await openTableMenu();
+    await p.fill('#tableValue','2300');
+    await p.press('#tableValue','Enter');
+    assert.equal((await gridTable.boundingBox()).width,2300);
+    await openTableMenu();
+    await p.fill('#tableValue','480');
+    await p.press('#tableValue','Enter');
+    assert.equal((await gridTable.boundingBox()).width,480);
+    await p.keyboard.press('Meta+Backslash');
+    assert.equal((await gridTable.boundingBox()).width,480);
+    await p.keyboard.press('Meta+Backslash');
+    await p.click('#add');
+    await p.click('#list b:text-is("Grid test")');
+    await cells.first().click();
+    await openTableMenu();
+    assert.equal(await p.inputValue('#tableUnit'),'px');
+    assert.equal(await p.inputValue('#tableWidth'),'480');
+    async function dragOuter(dx, cancel = false) {
+      const rect = await gridTable.boundingBox();
+      const x = rect.x + rect.width - 2, y = rect.y + 12;
+      await p.mouse.move(x,y);
+      await p.mouse.down();
+      assert.equal(await p.innerText('#tableResizeHint'), 'Table ' + Math.round(rect.width) + ' px');
+      await p.mouse.move(x + dx,y,{steps:4});
+      assert.equal(await p.innerText('#tableResizeHint'), 'Table ' + Math.round((await gridTable.boundingBox()).width) + ' px');
+      assert(Math.abs((await gridTable.boundingBox()).width - rect.width - dx)<2);
+      if (cancel) {
+        await p.keyboard.press('Escape');
+        assert(await p.isHidden('#tableResizeHint'));
+      }
+      await p.mouse.up();
+      assert(await p.isHidden('#tableResizeHint'));
+    }
+    await p.keyboard.press('Escape');
+    await dragOuter(-60, true);
+    assert.equal((await gridTable.boundingBox()).width,480);
+    await dragOuter(20);
+    assert.equal((await gridTable.boundingBox()).width,500);
+    await openTableMenu();
+    await p.selectOption('#tableUnit','%');
+    assert(Math.abs((await gridTable.boundingBox()).width - 500) < full / 100);
+    await openTableMenu();
+    await p.keyboard.press('Escape');
+    const firstCol = p.locator('#edit th').first();
+    const beforeDrag = await firstCol.boundingBox();
+    const divider = beforeDrag.x + beforeDrag.width;
+    const middle = beforeDrag.y + beforeDrag.height / 2;
+    await p.mouse.move(divider - 2, middle);
+    assert.equal(await firstCol.evaluate(el=>getComputedStyle(el).cursor),'col-resize');
+    await p.mouse.down();
+    await p.mouse.move(divider + 28, middle, {steps:5});
+    assert(Math.abs((await firstCol.boundingBox()).width-beforeDrag.width-30)<2);
+    const shown = await p.locator('#tableResizeHint').textContent();
+    const measured = await p.locator('#edit th').evaluateAll(cells => cells.slice(0,2).map(c=>Math.round(c.getBoundingClientRect().width)));
+    assert.deepEqual(shown.match(/\d+/g).map(Number),measured);
+    await p.mouse.up();
+    assert(await p.isHidden('#tableResizeHint'));
+    await p.keyboard.press('Meta+z');
+    assert(Math.abs((await firstCol.boundingBox()).width-beforeDrag.width)<2);
+    await p.keyboard.press('Meta+Shift+z');
+    await p.click('#add');
+    await p.click('#list b:text-is("Grid test")');
+    assert(Math.abs((await firstCol.boundingBox()).width-beforeDrag.width-30)<2);
+    await firstCol.click();
+    await tableAction('after');
+    assert((await p.locator('#edit th').nth(1).boundingBox()).width > 80);
+    await firstCol.click();
+    const startWidth = (await gridTable.boundingBox()).width;
+    const ratio = (await firstCol.boundingBox()).width / startWidth;
+    await dragOuter(-70);
+    assert(await gridTable.evaluate(el=>el.style.width.endsWith('%')));
+    assert(Math.abs((await firstCol.boundingBox()).width - ratio*(startWidth-70))<2);
+    await p.keyboard.press('Meta+z');
+    assert(Math.abs((await gridTable.boundingBox()).width-startWidth)<2);
+    await p.keyboard.press('Meta+Shift+z');
+    await p.click('#add');
+    await p.click('#list b:text-is("Grid test")');
+    assert(Math.abs((await gridTable.boundingBox()).width-startWidth+70)<2);
+    await firstCol.click();
+    await openTableMenu();
+    await p.click('#tableTools button[value=deleteTable]');
+    await p.click('#ok');
+    assert.equal(await p.locator('#edit table').count(),0);
+    await p.click('#add');
+    await p.fill('#title', 'Wiki');
+    await p.click('#edit');
+    await p.keyboard.type('# Hello **bold**');
+    assert.equal(await p.innerText('#edit'), '# Hello **bold**');
+    await p.keyboard.press('Enter');
+    await p.keyboard.type('/info');
+    await p.keyboard.press('Enter');
+    await p.fill('#blockText', 'Important');
+    await p.click('#ok');
+    assert.equal(await p.innerText('#edit .panel'), 'Important');
+    await p.click('#plus');
+    await p.click('text=Action item');
+    await p.fill('#blockText', 'Review');
+    await p.click('#ok');
+    await p.check('#edit input');
+    await p.click('#plus');
+    await p.click('text=Link to note');
+    await p.click('#ok');
+    await p.click('#edit a');
+    assert.notEqual(await p.inputValue('#title'), 'Wiki');
+    await p.click('#list b:text-is("Wiki")');
+    assert(await p.isChecked('#edit input'));
+    assert.equal(await p.innerText('#edit .panel'), 'Important');
+    for (const selector of ['#edit', '#title', '#bar', '#search', '#list', 'body']) {
+      assert(
+        await p
+          .locator(selector)
+          .evaluate(
+            (el) =>
+              !el.dispatchEvent(new MouseEvent('contextmenu', { cancelable: true, bubbles: true })),
+          ),
+      );
+    }
+    await p.click('#add');
+    await p.click('#edit');
+    await p.keyboard.type('```java');
+    await p.keyboard.press('Enter');
+    await p.keyboard.type('import abc');
+    await p.keyboard.press('Enter');
+    await p.keyboard.type('```');
+    assert.equal(await p.locator('#edit pre').count(), 0);
+    await p.keyboard.press('Enter');
+    await p.waitForSelector('#edit pre .hljs-keyword');
+    assert.equal(await p.innerText('#edit pre'), 'import abc');
+    await p.click('#edit pre');
+    await p.evaluate(() => getSelection().selectAllChildren(document.querySelector('#edit code')));
+    const liveText = (name) =>
+      p.evaluate(
+        (name) =>
+          Array.from(CSS.highlights.get('live-' + name) || [], (r) => r.toString()).join(''),
+        name,
+      );
+    await p.keyboard.insertText('public class Test {}');
+    assert.equal(await liveText('keyword'), 'publicclass');
+    await p.keyboard.press('Meta+z');
+    assert.equal(await p.innerText('#edit pre'), 'import abc');
+    await p.keyboard.press('Meta+Shift+z');
+    assert.equal(await liveText('keyword'), 'publicclass');
+    await p.click('#title');
+    assert.equal(await p.innerText('#edit pre'), 'public class Test {}');
+    assert.equal(await p.locator('#edit pre .hljs-keyword').first().innerText(), 'public');
+    await p.fill('#title', 'Java test');
+    await p.click('#edit pre');
+    await p.evaluate(() => {
+      const s = getSelection();
+      s.selectAllChildren(document.querySelector('#edit code'));
+      s.collapseToEnd();
+    });
+    await p.keyboard.press('Enter');
+    await p.keyboard.type('// line two');
+    assert.equal(await liveText('comment'), '// line two');
+    assert.equal(
+      await p.evaluate(() =>
+        document.querySelector('#edit pre').contains(getSelection().anchorNode),
+      ),
+      true,
+    );
+    await p.click('#code');
+    assert.equal(await p.inputValue('#source'), 'public class Test {}\n// line two');
+    assert.equal(await p.inputValue('#lang'), 'java');
+    await p.click('#cancel');
+    await p.click('#edit pre');
+    await p.keyboard.press('Escape');
+    await p.waitForSelector('#edit pre .hljs-comment');
+    await p.click('#add');
+    await p.click('#edit');
+    await p.keyboard.type('```python');
+    await p.keyboard.press('Enter');
+    await p.keyboard.type('print(42)');
+    await p.click('#title');
+    assert.equal(await p.locator('#edit pre').count(), 0);
+    await p.click('#list b:text-is("Java test")');
+    assert.equal((await p.innerText('#edit pre')).trim(), 'public class Test {}\n// line two');
+    await p.click('#add');
+    await p.fill('#edit', 'abc');
+    for (const style of ['h1', 'h2', 'h3', 'p', 'h1', 'p']) {
+      await p.selectOption('#heading', style);
+      assert.equal(await p.inputValue('#heading'), style);
+      assert.equal(await p.innerText('#edit ' + style), 'abc');
+    }
+    await p.fill('#edit', 'First');
+    await p.selectOption('#heading', 'h2');
+    await p.keyboard.press('End');
+    await p.keyboard.press('Enter');
+    await p.keyboard.type('Second');
+    await p.waitForFunction(() => document.querySelector('#heading').value === 'p');
+    await p.click('#edit h2');
+    await p.waitForFunction(() => document.querySelector('#heading').value === 'h2');
+    await p.selectOption('#heading', 'p');
+    assert.equal(await p.locator('#edit h2').count(), 0);
+    await p.click('#add');
+    await p.fill('#edit', 'Item');
+    for (const type of ['ul', 'ol', 'ul', '']) {
+      await p.selectOption('#listStyle', type);
+      assert.equal(await p.inputValue('#listStyle'), type);
+      assert.equal(await p.locator('#edit li').count(), type ? 1 : 0);
+      if (type) assert.equal(await p.innerText('#edit ' + type + ' li'), 'Item');
+    }
+    await p.fill('#edit', 'Small Large');
+    await p.evaluate(() => {
+      const n = document
+        .createTreeWalker(document.querySelector('#edit'), NodeFilter.SHOW_TEXT)
+        .nextNode();
+      getSelection().setBaseAndExtent(n, 6, n, 11);
+    });
+    await p.waitForTimeout(50);
+    for (const px of ['25', '19']) {
+      await p.click('#sizeButton');
+      await p.fill('#size', px);
+      assert.equal(await p.innerText('#edit'), 'Small Large');
+      assert.equal(await p.evaluate(() => getSelection().toString()), 'Large');
+      assert.equal(
+        await p
+          .locator('#edit font')
+          .last()
+          .evaluate((el) => getComputedStyle(el).fontSize),
+        px + 'px',
+      );
+    }
+    for (const [id, color] of [
+      ['color', '#ab1234'],
+      ['highlightColor', '#ffe890'],
+    ]) {
+      await p.locator('#' + id).evaluate((el, v) => {
+        el.value = v;
+        el.dispatchEvent(new Event('change'));
+      }, color);
+    }
+    const styles = await p.evaluate(() => {
+      const text = document.createTreeWalker(document.querySelector('#edit'), NodeFilter.SHOW_TEXT);
+      while (text.nextNode()) {
+        if (text.currentNode.data === 'Large') {
+          getSelection().collapse(text.currentNode, 2);
+          let el = text.currentNode.parentElement;
+          const fg = getComputedStyle(el).color;
+          while (el && getComputedStyle(el).backgroundColor === 'rgba(0, 0, 0, 0)')
+            el = el.parentElement;
+          return [fg, el && getComputedStyle(el).backgroundColor];
+        }
+      }
+    });
+    assert.deepEqual(styles, ['rgb(171, 18, 52)', 'rgb(255, 232, 144)']);
+    await p.waitForFunction(() => document.querySelector('#sizeLabel').textContent === '19 px');
+    await p.evaluate(() =>
+      getSelection().collapse(
+        document.createTreeWalker(document.querySelector('#edit'), NodeFilter.SHOW_TEXT).nextNode(),
+        2,
+      ),
+    );
+    await p.waitForFunction(() => document.querySelector('#sizeLabel').textContent === '17 px');
+    await p.click('#sizeButton');
+    await p.fill('#size', '22');
+    await p.keyboard.type('abc');
+    assert.equal(
+      await p.evaluate(() => getComputedStyle(getSelection().anchorNode.parentElement).fontSize),
+      '22px',
+    );
+    assert.equal(await p.locator('#preferencesButton, #sidebarToggle').count(), 0);
+    await p.keyboard.press('Meta+,');
+    await p.waitForSelector('#preferences');
+    const themeColors = new Set();
+    const contentBeforeTheme = await p.innerHTML('#edit');
+    for (const theme of ['ocean','paper','rose','graphite','indigo']) {
+      await p.click('#theme label[data-theme=' + theme + ']');
+      assert.equal(await p.evaluate(()=>window.ipc.prefs.theme), theme);
+      assert.equal(await p.getAttribute('html','data-theme'), theme);
+      themeColors.add(await p.locator('#sidebar').evaluate(el=>getComputedStyle(el).backgroundColor));
+      assert.equal(await p.innerHTML('#edit'),contentBeforeTheme);
+      assert(await p.locator('#theme').evaluate(el=>el.scrollWidth <= el.clientWidth));
+    }
+    assert.equal(themeColors.size,5);
+    await p.evaluate(()=>receive({op:'preferences',data:{...window.ipc.prefs,theme:'ocean'}}));
+    assert(await p.isChecked('#theme input[value=ocean]'));
+    await p.locator('#appearanceTab').focus();
+    await p.keyboard.press('ArrowDown');
+    assert(await p.isVisible('#listPanel'));
+    await p.keyboard.press('ArrowDown');
+    assert(await p.isVisible('#editorPanel'));
+    assert.equal(await p.locator('#preferences [role=tabpanel]:visible').count(),1);
+    const normalViewport = p.viewportSize();
+    await p.setViewportSize({width:620,height:480});
+    for (const category of ['appearance','list','import','sync','editor']) {
+      await p.click('#' + category + 'Tab');
+      assert(await p.locator('#prefContent').evaluate(el => el.scrollWidth <= el.clientWidth));
+      assert(await p.locator('#prefRail').evaluate(el => el.scrollWidth <= el.clientWidth));
+    }
+    await p.setViewportSize(normalViewport);
+    await p.selectOption('#editorSize', '20');
+    await p.click('#listTab');
+    await p.uncheck('#showPreview');
+    assert.equal(await p.evaluate(() => window.ipc.prefs.editorSize), '20');
+    assert.equal(await p.locator('#edit').evaluate((el) => getComputedStyle(el).fontSize), '20px');
+    assert.equal(await p.locator('#list small:first-of-type').first().isVisible(), false);
+    await p.uncheck('#showDate');
+    const rowButton = p.locator('#list > div[data-key] > button:first-child').first();
+    assert.equal(await rowButton.evaluate(el => getComputedStyle(el).paddingTop), '7px');
+    await p.check('#showDate');
+    assert.equal(await rowButton.evaluate(el => getComputedStyle(el).paddingTop), '16px');
+    await p.click('#syncTab');
+    await p.click('#manageSync');
+    await p.click('#dismiss');
+    await p.click('#prefClose');
+    await p.keyboard.press('Meta+,');
+    await p.waitForSelector('#preferences');
+    await p.click('#importTab');
+    assert.equal(await p.inputValue('#defaultImportTags'), 'Evernote');
+    for (const value of ['Work, Reading', '']) {
+      await p.fill('#defaultImportTags', value);
+      await p.click('#prefClose');
+      assert.equal(await p.evaluate(() => window.ipc.prefs.defaultImportTags), value);
+      await p.evaluate(() => receive({op:'preferences', data:window.ipc.prefs}));
+      await p.evaluate(() => window.openMarkdownImport());
+      assert.equal(await p.inputValue('#extraTags'), value);
+      await p.fill('#extraTags', 'Only this time');
+      await p.click('#cancel');
+      await p.evaluate(() => window.dropMarkdown([{name:'Tags.md',text:'Example'}]));
+      assert.equal(await p.inputValue('#extraTags'), value);
+      await p.click('#cancel');
+      await p.keyboard.press('Meta+,');
+      assert.equal(await p.inputValue('#defaultImportTags'), value);
+    }
+    await p.click('#prefReset');
+    assert.equal(await p.getAttribute('html','data-theme'),'indigo');
+    assert.equal(await p.inputValue('#defaultImportTags'), 'Evernote');
+    assert.equal(await p.inputValue('#editorSize'), '17');
+    assert(await p.isChecked('#showPreview'));
+    await p.keyboard.press('Escape');
+    await p.click('#sync');
+    await p.waitForSelector('#remote');
+    assert.equal(await p.inputValue('#functionName'), 'nevernote-sync');
+    await p.fill('#shared', 'sample');
+    await p.click('#probe');
+    assert.match(await p.innerText('#feedback'), /Connected/);
+    await p.click('#storeConfig');
+    assert.equal(await p.inputValue('#shared'), '');
+    await p.click('#folderMode');
+    await p.waitForSelector('#folder');
+    await p.click('#cancel');
+    await p.click('#add');
+    await p.fill('#title', 'Image test');
+    await p.click('#edit');
+    await p.evaluate(async () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 400;
+      canvas.height = 200;
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve));
+      const data = new DataTransfer();
+      data.items.add(new File([blob], 'clipboard.png', { type: 'image/png' }));
+      document
+        .querySelector('#edit')
+        .dispatchEvent(
+          new ClipboardEvent('paste', { clipboardData: data, cancelable: true, bubbles: true }),
+        );
+    });
+    const img = p.locator('#edit img');
+    await img.evaluate((img) => {
+      img.parentElement.focus();
+      document.querySelector('#edit').focus();
+    });
+    for (const side of [0, 1]) {
+      await img.evaluate(
+        (img, side) =>
+          getSelection().collapse(
+            img.parentNode,
+            Array.from(img.parentNode.childNodes).indexOf(img) + side,
+          ),
+        side,
+      );
+      await p.waitForFunction((side) => {
+        const img = document.querySelector('#edit img').getBoundingClientRect(),
+          c = document.querySelector('#textCaret').getBoundingClientRect();
+        return (
+          c.height > 0 && c.height < 30 && Math.abs(c.left - (side ? img.right : img.left)) < 2
+        );
+      }, side);
+    }
+    await p.keyboard.type('abc');
+    await p.waitForFunction(
+      () =>
+        document.querySelector('#textCaret').getBoundingClientRect().left >
+        document.querySelector('#edit img').getBoundingClientRect().right,
+    );
+    await p.click('#title');
+    assert(await p.isHidden('#textCaret'));
+    await img.click();
+    await p.waitForSelector('#bar');
+    await p.waitForFunction(
+      () =>
+        Math.abs(
+          document.querySelector('#imageFrame').getBoundingClientRect().bottom -
+            document.querySelector('#edit img').getBoundingClientRect().bottom,
+        ) < 1,
+    );
+    const grip = await p.locator('#imageGrip').boundingBox();
+    await p.mouse.move(grip.x + 8, grip.y + 8);
+    await p.mouse.down();
+    await p.mouse.move(grip.x - 192, grip.y - 92, { steps: 6 });
+    await p.mouse.up();
+    assert.equal((await img.boundingBox()).width, 200);
+    for (const mode of ['left', 'right']) {
+      await p.click('#imageLayout [data-wrap="' + mode + '"]');
+      assert.equal(await img.evaluate((el) => getComputedStyle(el).float), mode);
+      const aligned = await img.evaluate((el, mode) => {
+        const box = el.getBoundingClientRect();
+        const node = document.createTreeWalker(
+          document.getElementById('edit'),
+          NodeFilter.SHOW_TEXT,
+        );
+        while (node.nextNode()) {
+          if (!node.currentNode.textContent.includes('abc')) continue;
+          const r = document.createRange();
+          r.selectNodeContents(node.currentNode);
+          const t = r.getBoundingClientRect();
+          return t.top < box.bottom && (mode === 'left' ? t.left > box.right : t.right < box.left);
+        }
+      }, mode);
+      assert(aligned);
+    }
+    await p.click('#imageBorder');
+    await p.click('#add');
+    await p.click('#list b:text-is("Image test")');
+    assert.equal((await img.boundingBox()).height, 100);
+    await img.click();
+    assert.equal(await img.getAttribute('data-wrap'), 'right');
+    assert.equal(await img.evaluate(el => getComputedStyle(el).outlineStyle), 'solid');
+    assert.equal(await img.evaluate(el => getComputedStyle(el).borderRadius), '8px');
+    await p.click('#imageBorder');
+    assert.equal(await img.evaluate(el => getComputedStyle(el).outlineStyle), 'none');
+    await p.click('#imageLayout [data-wrap="inline"]');
+    assert.equal(await img.evaluate((el) => getComputedStyle(el).float), 'none');
+    await p.dblclick('#imageGrip');
+    assert.equal((await img.boundingBox()).width, 400);
+    await p.click('#add');
+    const created = await p.getAttribute('#createdAt', 'datetime');
+    assert(created);
+    await p.fill('#title', 'Timestamp test');
+    assert.equal(await p.getAttribute('#createdAt', 'datetime'), created);
+    assert((await p.getAttribute('#modifiedAt', 'datetime')) > created);
+    await p.evaluate(() => receive({ op: 'load', data: window.ipc.notes }));
+    assert.equal(await p.getAttribute('#createdAt', 'datetime'), created);
+    await p.evaluate(() =>
+      receive({
+        op: 'load',
+        data: { old: { title: 'Legacy', text: '', tags: '', html: '', time: 1700000000000 } },
+      }),
+    );
+    assert.equal(await p.innerText('#createdAt'), 'Unknown');
+    assert.equal(
+      await p.getAttribute('#modifiedAt', 'datetime'),
+      new Date(1700000000000).toISOString(),
+    );
+    const listDate = p.locator('#list small:last-child');
+    assert.equal(await listDate.innerText(), new Date(1700000000000).toLocaleDateString('en-US'));
+    for (const createdAt of [1718250720000, null]) {
+      await p.evaluate(createdAt => receive({op:'load', data:{
+        imported:{title:'Imported', text:'', tags:'', html:'', time:1800000000000, modifiedAt:null, createdAt}
+      }}), createdAt);
+      assert.equal(await listDate.innerText(), createdAt ? new Date(createdAt).toLocaleDateString('en-US') : 'Unknown');
+      assert(await p.locator('#modifiedAt').evaluate(el => el.parentElement.hidden));
+    }
+    await p.evaluate(() => {
+      const base = {text:'', tags:'', html:'', time:500, modifiedAt:null};
+      receive({op:'load', data:{
+        earlier:{...base, title:'Earlier', createdAt:100},
+        edited:{...base, title:'Edited', createdAt:50, modifiedAt:200, time:200},
+        later:{...base, title:'Later', createdAt:300},
+        unknown:{...base, title:'Unknown', createdAt:null},
+      }});
+    });
+    await p.selectOption('#listSort', 'modifiedAsc');
+    assert.deepEqual(await p.locator('#list b').allTextContents(), ['Earlier','Edited','Later','Unknown']);
+    await p.selectOption('#listSort', 'modifiedDesc');
+    assert.deepEqual(await p.locator('#list b').allTextContents(), ['Later','Edited','Earlier','Unknown']);
+    await p.selectOption('#listSort', 'recent');
+    const legacy =
+      '<div style="width:60%;border-radius:9px;text-align:center">Start</div><div style="text-align:center">↓</div><div style="width:60%;border-radius:9px;text-align:center">End</div>';
+    await p.evaluate(
+      (html) =>
+        receive({
+          op: 'load',
+          data: {
+            chart: {
+              title: 'Old flow',
+              tags: '',
+              time: 1,
+              text: 'Start End',
+              html:
+                '<p>Before</p><div>' +
+                html +
+                '</div><div data-flow="true">' +
+                html +
+                '</div><p>After</p>',
+            },
+          },
+        }),
+      legacy,
+    );
+    const charts = p.locator('#edit [data-flow]');
+    assert.equal(await charts.count(), 2);
+    await charts.first().dblclick();
+    assert.equal(await p.inputValue('#steps'), 'flowchart TD\n    S0["Start"] --> S1["End"]');
+    await p.fill('#steps', '');
+    assert(await p.isDisabled('#ok'));
+    await p.fill('#steps', 'flowchart TD\n A --> B[');
+    await p.waitForSelector('#diagramStatus.invalid');
+    assert(await p.isDisabled('#ok'));
+    const diagram = 'sequenceDiagram\n    Alice->>Bob: Review 你好';
+    await p.fill('#steps', diagram);
+    await p.waitForSelector('#diagramPreview img');
+    await p.click('#ok');
+    assert.equal(await charts.count(), 2);
+    assert.match(await charts.first().innerText(), /Review/);
+    await charts.last().dblclick();
+    await p.fill('#steps', 'Cancel me');
+    await p.click('#cancel');
+    await p.evaluate(() => receive({ op: 'load', data: { chart: window.ipc.notes.chart } }));
+    assert.equal(await charts.count(), 2);
+    assert.match(await p.innerText('#edit'), /Before[\s\S]*Review[\s\S]*After/);
+    await charts.first().dblclick();
+    assert.equal(await p.inputValue('#steps'), diagram);
+    await p.waitForSelector('#diagramPreview img');
+    await p.click('#cancel');
+    await charts.last().dblclick();
+    assert.equal(await p.inputValue('#steps'), 'flowchart TD\n    S0["Start"] --> S1["End"]');
+    await p.click('#cancel');
+    await p.click('#add');
+    await p.click('#edit');
+    await p.click('#flow');
+    await p.click('#ok');
+    await charts.first().dblclick();
+    assert.equal(await p.inputValue('#steps'), 'flowchart TD\n    A[Start] --> B[Review]\n    B --> C[Publish]');
+    await p.click('#cancel');
+    const graph = charts.first().locator('img');
+    await graph.hover();
+    assert(await p.isHidden('#imageFrame'));
+    await graph.click();
+    await p.hover('#title');
+    assert(await p.isVisible('#imageLayout'));
+    assert(await p.isVisible('#imageGrip'));
+    assert.equal(await p.locator('#imageFrame').evaluate(el => getComputedStyle(el).borderRadius), '8px');
+    await p.click('#title');
+    await graph.hover();
+    assert(await p.isHidden('#imageFrame'));
+    await graph.click();
+    assert.equal(await charts.first().evaluate(el => getComputedStyle(el).outlineStyle), 'none');
+    assert.equal(await charts.first().evaluate(el => getComputedStyle(el, '::after').content), 'none');
+    const handle = await p.locator('#imageGrip').boundingBox();
+    const before = (await graph.boundingBox()).width;
+    await p.mouse.move(handle.x + 8, handle.y + 8);
+    await p.mouse.down();
+    await p.mouse.move(handle.x - 12, handle.y + 8, {steps: 4});
+    await p.mouse.up();
+    const resized = (await graph.boundingBox()).width;
+    assert(resized < before);
+    await graph.click();
+    assert(await p.isHidden('#modal'));
+    await graph.dblclick();
+    await p.click('#ok');
+    assert.equal((await graph.boundingBox()).width, resized);
+    await charts.first().evaluate(el => {
+      el.insertAdjacentHTML('afterend', 'Diagram wrapping<ol><li>List item</li></ol>');
+    });
+    for (const side of ['left', 'right']) {
+      await graph.click();
+      await p.click('#imageLayout [data-wrap="' + side + '"]');
+      assert(await charts.first().evaluate((el, side) => {
+        const r = document.createRange();
+        r.selectNodeContents(el.nextSibling);
+        const text = r.getBoundingClientRect();
+        const chart = el.getBoundingClientRect();
+        const list = el.nextElementSibling.getBoundingClientRect();
+        const gap = side === 'left'
+          ? Math.min(text.left, list.left) - chart.right
+          : chart.left - Math.max(text.right, list.right);
+        return text.top < chart.bottom && list.top < chart.bottom && gap >= 27;
+      }, side));
+    }
+    await graph.click();
+    await p.click('#imageBorder');
+    await graph.dblclick();
+    await p.click('#ok');
+    await p.evaluate(() => receive({op:'load', data: window.last.notes}));
+    assert.equal(await charts.first().getAttribute('data-wrap'), 'right');
+    assert.equal(await graph.evaluate(el => getComputedStyle(el).outlineStyle), 'solid');
+    assert.equal(await graph.evaluate(el => getComputedStyle(el).borderRadius), '8px');
+    await graph.click();
+    await p.click('#imageBorder');
+    assert.equal(await graph.evaluate(el => getComputedStyle(el).outlineStyle), 'none');
+    await p.click('#imageLayout [data-wrap="inline"]');
+    assert.equal(await charts.first().evaluate(el => getComputedStyle(el).float), 'none');
+    for (const shortcut of ['Meta+Backslash', 'Control+Backslash']) {
+      await p.focus('#edit');
+      await p.keyboard.press(shortcut);
+      assert(await p.isHidden('#sidebar'));
+      await p.keyboard.press(shortcut);
+      assert(await p.isVisible('#sidebar'));
+      assert(await p.evaluate(() => document.activeElement.id === 'edit'));
+    }
+    for (const key of ['Meta+k', 'Control+k']) {
+      await p.click('#title');
+      const width = (await p.locator('#edit').boundingBox()).width;
+      await p.keyboard.press('Meta+Backslash');
+      assert(await p.isHidden('#sidebar'));
+      assert((await p.locator('#edit').boundingBox()).width > width);
+      await p.keyboard.press('Meta+Backslash');
+      assert(await p.isVisible('#sidebar'));
+      await p.keyboard.press('Meta+Backslash');
+      await p.keyboard.press(key);
+      assert(await p.evaluate(() => document.activeElement.id === 'search'));
+    }
+    await p.click('#add');
+    await p.fill('#edit','C++ and c++');
+    const editorBounds = await p.locator('#edit').boundingBox();
+    await p.keyboard.press('Meta+f');
+    assert.deepEqual(await p.locator('#edit').boundingBox(), editorBounds);
+    await p.fill('#findText','C++');
+    assert.equal(await p.innerText('#noteFind output'),'1 / 2');
+    await p.keyboard.press('Enter');
+    assert.equal(await p.innerText('#noteFind output'),'2 / 2');
+    await p.keyboard.press('Shift+Enter');
+    assert.equal(await p.innerText('#noteFind output'),'1 / 2');
+    await p.keyboard.press('Escape');
+    assert(await p.isHidden('#noteFind'));
+    assert.deepEqual(await p.locator('#edit').boundingBox(), editorBounds);
+    assert.equal(await p.innerText('#edit'),'C++ and c++');
+    const data = {
+      a: {title:'First', tags:'', html:'Alpha', text:'Alpha', time:1},
+      b: {title:'Second', tags:'', html:'Beta', text:'Beta', time:2},
+    };
+    await p.evaluate(data => {
+      window.ipc.notes = data;
+      receive({op:'load', data});
+    }, data);
+    for (let i = 0; i < 2; i++) {
+      await p.click('#edit');
+      await p.waitForSelector('#bar');
+      await p.locator('#list b').filter({hasText:'First'}).click();
+      assert(await p.evaluate(() => document.activeElement.closest('#list') !== null &&
+        !document.querySelector('#edit').contains(getSelection().anchorNode)));
+      assert(await p.isHidden('#bar'));
+      assert(await p.isHidden('#textCaret'));
+    }
+    await p.locator('#list b').filter({hasText:'First'}).dblclick();
+    assert.equal(await p.evaluate(() => window.opened.id), 'a');
+    await p.fill('#search', 'Second');
+    await p.locator('#list .result b').dblclick();
+    assert.equal(await p.evaluate(() => window.opened.id), 'b');
+    const child = await b.newPage();
+    child.setDefaultTimeout(4000);
+    await child.evaluate(data => {
+      window.standaloneNote = 'a';
+      window.ipc = { postMessage(raw) {
+        const msg = JSON.parse(raw);
+        if (msg.op === 'load') queueMicrotask(() => receive({op:'load',data}));
+        if (msg.op === 'save') window.changes = msg.notes;
+      }};
+    }, data);
+    await child.setContent(fs.readFileSync('src/index.html','utf8')
+      .replace('/*bundle*/', () => fs.readFileSync('src/bundle.js','utf8')));
+    assert.equal(await child.inputValue('#title'), 'First');
+    await child.keyboard.press('Meta+Backslash');
+    assert(await child.isHidden('#sidebar'));
+    assert(await child.isHidden('#sidebarToggle'));
+    await child.evaluate(() => document.querySelector('#edit').innerHTML='<p>Hel<strong>lo</strong></p>');
+    await child.focus('#edit');
+    await child.keyboard.press('Meta+f');
+    await child.fill('#findText','hello');
+    assert.equal(await child.evaluate(()=>CSS.highlights.get('note-current').values().next().value.toString()),'Hello');
+    await child.keyboard.press('Escape');
+    assert(await child.evaluate(()=>document.activeElement.id==='edit'));
+    await child.fill('#edit', 'Changed in child');
+    await p.evaluate(changes => noteChanges(changes), await child.evaluate(() => window.changes));
+    assert.equal(await p.inputValue('#title'), 'Second');
+    await p.fill('#search', '');
+    await p.locator('#list b').filter({hasText:'First'}).click();
+    assert.equal(await p.innerText('#edit'), 'Changed in child');
+    await p.fill('#title', 'Changed in main');
+    await child.evaluate(changes => noteChanges(changes), await p.evaluate(() => window.ipc.notes));
+    assert.equal(await child.inputValue('#title'), 'Changed in main');
+    await child.close();
+    await p.hover('#list .active');
+    await p.click('#list .active .deleteNote');
+    assert.match(await p.innerText('#label'), /Changed in main/);
+    await p.click('#cancel');
+    assert.equal(await p.locator('#list b').count(), 2);
+    const other = p.locator('#list > div[data-key="b"]');
+    await other.hover();
+    assert(await p.isHidden('#list .active .deleteNote'));
+    await other.locator('.deleteNote').click();
+    assert.match(await p.innerText('#label'), /Second/);
+    await p.click('#cancel');
+    await p.fill('#search', 'Second');
+    await p.hover('#list b');
+    await p.click('#list .result .deleteNote');
+    assert.match(await p.innerText('#label'), /Second/);
+    await p.click('#ok');
+    assert.equal(await p.inputValue('#title'), 'Changed in main');
+    assert(await p.evaluate(() => window.ipc.notes.b.deleted && !window.ipc.notes.a.deleted));
+    await p.fill('#search', '');
+    assert.equal(await p.innerText('#list b'), 'Changed in main');
+    await p.hover('#list .active');
+    await p.click('#list .active .deleteNote');
+    await p.click('#ok');
+    assert(await p.evaluate(() => window.ipc.notes.a.deleted));
+    assert.equal(await p.locator('#importMarkdown').count(), 0);
+    async function importFile(body, extra) {
+      await p.evaluate(() => window.openMarkdownImport());
+      assert(await p.isDisabled('#ok'));
+      await p.evaluate(text=>window.markdownReply({name:'Reading.md',text}),body);
+      assert.equal(await p.inputValue('#extraTags'), 'Evernote');
+      if (extra !== undefined) await p.fill('#extraTags', extra);
+      await p.click('#ok');
+      assert(await p.isHidden('#bar'));
+      assert(await p.isHidden('#textCaret'));
+      assert(await p.evaluate(() => !document.activeElement.matches('#edit,#title') &&
+        !document.querySelector('#edit').contains(getSelection().anchorNode)));
+    }
+    await p.click('#edit');
+    await p.keyboard.type('Previous selection');
+    await importFile('---\nsource: https://example.org/story?a=1&b=2#intro\ncreated: June 12, 2024 10:52 PM\n---\n**Example**');
+    assert.equal(await p.innerText('#chips button'), 'Evernote ×');
+    assert.equal(await p.inputValue('#title'),'Reading');
+    assert(await p.locator('#modifiedAt').evaluate(el => el.parentElement.hidden));
+    assert.match(await p.innerText('#createdAt'),/2024/);
+    assert.equal(await p.innerText('#edit strong'),'Example');
+    await p.click('#edit strong');
+    await p.waitForSelector('#bar');
+    assert(await p.evaluate(() => document.activeElement.id === 'edit'));
+    const origin = 'https://example.org/story?a=1&b=2#intro';
+    assert.equal(await p.innerText('#edit > p:last-child'), 'Source: ' + origin);
+    assert.equal(await p.getAttribute('#edit > p:last-child a','href'),origin);
+    await importFile('---\ntitle: Test import\ncreated: 2020-12-23\nupdated: 2024-06-13T03:52:00Z\ntags:\n - Books\n - C++\n---\n# Heading','books, Evernote');
+    assert.equal(await p.locator('#chips button').count(),3);
+    assert.equal(await p.innerText('#edit h1'),'Heading');
+    assert.equal(await p.getAttribute('#modifiedAt','datetime'),'2024-06-13T03:52:00.000Z');
+    await importFile('No metadata', '');
+    assert.equal(await p.locator('#chips button').count(), 0);
+    assert.equal(await p.innerText('#createdAt'),'Unknown');
+    assert(await p.locator('#modifiedAt').evaluate(el => el.parentElement.hidden));
+    assert.equal(await p.locator('#list b:text-is("Reading")').count(),2);
+    await p.evaluate(() => window.openMarkdownImport());
+    await p.click('#cancel');
+    assert.equal(await p.innerText('#edit'),'No metadata');
+    await p.fill('#title', 'Edited after import');
+    assert(await p.isVisible('#modifiedAt'));
+    assert(await p.getAttribute('#modifiedAt', 'datetime'));
+    const sampleRoot = 'imports-from-obsidian/Obsidian2NerverNote/Evernote';
+    const vimPath = 'imports-from-obsidian/Obsidian2NerverNote/Evernote/手把手教你把Vim改装成一个IDE编程环境(图文) - 吴垠的专栏 - 博客频道 - CSDN.NET.md';
+    const vimSource = fs.existsSync(vimPath) ? fs.readFileSync(vimPath, 'utf8') :
+      '修改 ~/.vimrc 文件\nsyntax enable\n在~/.vim/syntax/c.vim中添加';
+    await importFile(vimSource);
+    assert.equal(await p.locator('#edit del').count(), 0);
+    const vimText = await p.innerText('#edit');
+    for (const part of ['~/.vimrc', 'syntax enable', '~/.vim/syntax/c.vim'])
+      assert(vimText.includes(part), part);
+    await importFile('~/src 和 ~/.vimrc\n~~removed~~ 和 `~~literal~~`');
+    assert.deepEqual(await p.locator('#edit del').allTextContents(), ['removed']);
+    assert.equal(await p.innerText('#edit code'), '~~literal~~');
+    const vuePath = sampleRoot + '/Vue.js 学习.md';
+    const vueSource = fs.existsSync(vuePath) ? fs.readFileSync(vuePath,'utf8') :
+      'Example\n<script>\nvar vm = new Vue({})\n</script>\n\n<div v-html=“message”><div>\n\n<http://www.runoob.com/vue2/vue-class-style.html>';
+    await importFile(vueSource);
+    const vueText = await p.innerText('#edit');
+    assert((await p.innerText('#edit')).includes('</script>'));
+    assert.equal(await p.locator('#edit pre code.language-xml').count(),fs.existsSync(vuePath) ? 3 : 1);
+    if (fs.existsSync(vuePath)) {
+      for (const part of ['unpkg.com/vue/dist/vue.js', 'this.site +', '<h1>site : {{site}}</h1>', 'v-on:submit.prevent', 'v-else-if', 'v-for=', 'this.meters = val * 1000'])
+        assert(vueText.includes(part), part);
+    }
+    assert(vueText.includes('var vm = new Vue('));
+    assert(vueText.includes('<div v-html=“message”><div>'));
+    assert.equal(await p.locator('#edit script, #edit [v-html]').count(),0);
+    assert.equal(await p.locator('#edit a[href="http://www.runoob.com/vue2/vue-class-style.html"]').count(),1);
+    const launchName = 'One Step Debug.launch';
+    const sampleFile = sampleRoot + '/' + launchName + '.md';
+    const launchFile = sampleRoot + '/_resources/One_Step_Debug.launch.resources/' + launchName;
+    const localSample = fs.existsSync(sampleFile) && fs.existsSync(launchFile);
+    const launchData = 'data:application/octet-stream;base64,' +
+      (localSample ? fs.readFileSync(launchFile) : Buffer.from('<launchConfiguration/>')).toString('base64');
+    await p.evaluate(images=>window.images=images,{[launchName]:launchData});
+    await importFile(localSample ? fs.readFileSync(sampleFile,'utf8') : '![[One Step Debug.launch]]');
+    assert.deepEqual(await p.evaluate(()=>window.paths),[[launchName]]);
+    await p.click('#edit a[data-filename="One Step Debug.launch"]');
+    assert(await p.evaluate(data=>window.attachment.data === data,launchData));
+    const zip = 'data:application/octet-stream;base64,YWJj';
+    await p.evaluate(zip=>window.images={'Evernote/_resources/中文.resources/Archive.zip':zip,'mockito-extensions.zip':zip},zip);
+    await importFile('![[Evernote/_resources/中文.resources/Archive.zip]]\n![[mockito-extensions.zip]]\n[Download](mockito-extensions.zip)\n![[missing.pdf]]\n`![[skip.zip]]`');
+    assert.deepEqual(await p.evaluate(()=>window.paths),[['Evernote/_resources/中文.resources/Archive.zip','mockito-extensions.zip','missing.pdf']]);
+    assert.equal(await p.locator('#edit a[data-attachment]').count(),3);
+    assert.match(await p.innerText('#edit'),/Attachment: missing.pdf/);
+    await p.click('#edit a[data-filename="Archive.zip"]');
+    assert.deepEqual(await p.evaluate(()=>window.attachment),{op:'saveAttachment',name:'Archive.zip',data:zip});
+    const png='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=';
+    await p.evaluate(png=>window.images={'a b.png':png},png);
+    await importFile('![test](a%20b.png)\n\n![[a b.png|125]]\n\n```\n![[skip.png]]\n```');
+    assert.deepEqual(await p.evaluate(()=>window.paths),[['a b.png']]);
+    assert.equal(await p.locator('#edit img[src^="data:"]').count(),2);
+    assert.equal(await p.locator('#edit img').last().evaluate(el=>el.style.width),'125px');
+    await p.evaluate(()=>{window.openMarkdownImport();window.markdownReply({name:'Images.md',text:'![[folder/missing.png]]'});});
+    await p.setInputFiles('#imageFiles',{name:'missing.png',mimeType:'image/png',buffer:Buffer.from(png.split(',')[1],'base64')});
+    await p.click('#ok');
+    assert.equal(await p.locator('#edit img').getAttribute('src'),png);
+    await p.click('#add');
+    await p.click('#list b:text-is("Images")');
+    assert.equal(await p.locator('#edit img').getAttribute('src'),png);
+    await p.locator('#edit img').evaluate(img=>img.decode());
+    await p.evaluate(()=>{
+      const dataTransfer = new DataTransfer();
+      dataTransfer.items.add(new File(['---\ntags: [Books]\n---\nFirst draft'],'Drop.md'));
+      const row = document.querySelector('#list b');
+      for (const type of ['dragover','drop'])
+        row.dispatchEvent(new DragEvent(type,{dataTransfer,bubbles:true,cancelable:true}));
+    });
+    await p.waitForSelector('#modal[open] #markdownFile');
+    assert.match(await p.innerText('#importPreview'), /Books/);
+    await p.fill('#extraTags','My notes');
+    await p.evaluate(()=>window.dropMarkdown({name:'Replacement.md',text:'---\ncreated: 2024-01-02\n---\n![[a b.png]]'}));
+    assert.equal(await p.inputValue('#extraTags'),'My notes');
+    assert.match(await p.innerText('#importPreview'), /2024/);
+    await p.click('#ok');
+    assert.equal(await p.inputValue('#title'),'Replacement');
+    assert.equal(await p.locator('#edit img').getAttribute('src'),png);
+    assert.equal(await p.innerText('#chips button'),'My notes ×');
+    await p.evaluate(() => {
+      const data = Object.fromEntries(Array.from({length:80}, (_,i)=>['n'+i,{
+        title:'Note '+i, text:'Body', html:'<p>Body</p>', time:100+i, tags:''
+      }]));
+      receive({op:'load',data});
+      const list = document.querySelector('#list');
+      list.scrollTop = list.querySelector('.active').getBoundingClientRect().top < innerHeight ? list.scrollHeight : 0;
+    });
+    await p.click('#edit');
+    assert(await p.evaluate(() => {
+      const list = document.querySelector('#list');
+      const row = list.querySelector('.active').getBoundingClientRect();
+      const bounds = list.getBoundingClientRect();
+      return row.top >= bounds.top && row.bottom <= bounds.bottom && document.activeElement.id === 'edit';
+    }));
+    await p.click('#add');
+    await p.fill('#title','Soft line breaks');
+    await p.click('#edit');
+    await p.evaluate(()=>{
+      const el=document.querySelector('#edit');
+      el.style.fontSize='14px';
+      el.style.setProperty('--editor-spacing','2');
+    });
+    await p.keyboard.type('Alpha');
+    await p.keyboard.press('Shift+Enter');
+    await p.keyboard.type('Beta');
+    await p.keyboard.press('Enter');
+    await p.keyboard.type('Gamma');
+    const checkSpacing = async () => {
+      const tops = await p.evaluate(() => {
+        const walker = document.createTreeWalker(document.querySelector('#edit'), NodeFilter.SHOW_TEXT);
+        const result = [];
+        while (walker.nextNode()) {
+          const r = document.createRange();
+          r.selectNodeContents(walker.currentNode);
+          result.push(r.getBoundingClientRect().top);
+        }
+        return result;
+      });
+      assert.equal(tops.length, 3);
+      assert(tops[1]-tops[0] <= 19);
+      assert(tops[1] > tops[0] && tops[2]-tops[1] > tops[1]-tops[0]+4);
+    };
+    await checkSpacing();
+    await p.click('#add');
+    await p.click('#list b:text-is("Soft line breaks")');
+    await checkSpacing();
+    for (const tag of ['', 'div', 'p']) {
+      await p.evaluate(tag => {
+        const edit = document.querySelector('#edit');
+        edit.innerHTML = (tag ? '<'+tag+'>configure</'+tag+'>' : 'configure') + '<div>make<br>make install</div>';
+        edit.focus();
+        getSelection().collapse(edit.lastChild.firstChild,0);
+      },tag);
+      await p.keyboard.press('Backspace');
+      assert.equal(await p.innerText('#edit'),'configuremake\nmake install');
+      assert(await p.evaluate(()=>getSelection().anchorOffset===9));
+      await p.keyboard.press('Meta+z');
+      assert.equal(await p.locator('#edit br').count(),1);
+    }
+    await p.evaluate(() => {
+      const edit = document.querySelector('#edit');
+      edit.innerHTML = '<p>configure</p><p><span>make<br></span><span>make install</span></p>';
+      edit.focus();
+      getSelection().collapse(edit.lastChild.lastChild.firstChild,0);
+    });
+    await p.waitForSelector('#textCaret');
+    assert((await p.locator('#textCaret').boundingBox()).height <= 17);
+    const lines = await p.locator('#edit span').evaluateAll(spans => spans.map(s=>s.getBoundingClientRect().top));
+    assert(Math.abs(lines[1]-lines[0]-18) < 1);
+    await importFile('**First**\nSecond\r\nThird\n\nNext paragraph\n\n```text\none\ntwo\n```');
+    assert.equal(await p.locator('#edit p').count(), 2);
+    assert.equal(await p.locator('#edit p:first-child br').count(), 2);
+    assert.equal(await p.locator('#edit pre br').count(), 0);
+    assert.equal(await p.locator('#edit p').first().innerText(), 'First\nSecond\nThird');
+    await p.fill('#title','Imported soft breaks');
+    await p.click('#add');
+    await p.click('#list b:text-is("Imported soft breaks")');
+    assert.equal(await p.locator('#edit p:first-child br').count(), 2);
+    await p.evaluate(()=>{
+      const dataTransfer = new DataTransfer();
+      for(const [name,text] of [['One.md','---\ntags: [First]\n---\nAAA'],['Two.md','---\ntags: [Second]\n---\nBBB'],['Invalid.md','---\ntags: [\n---\nfail']])
+        dataTransfer.items.add(new File([text],name));
+      document.querySelector('#list').dispatchEvent(new DragEvent('drop',{dataTransfer,bubbles:true,cancelable:true}));
+    });
+    await p.waitForSelector('#importPreview:has-text("2 of 3 files ready")');
+    await p.fill('#extraTags','Batch');
+    await p.click('#ok');
+    const imported = await p.evaluate(()=>Object.values(window.ipc.notes).filter(n=>n.tags?.includes('Batch')));
+    assert.deepEqual(imported.map(n=>[n.title,n.tags,n.text.trim()]),[['One','First, Batch','AAA'],['Two','Second, Batch','BBB']]);
+    console.log('Wiki and context menu tests passed');
+  } finally {
+    await b.close();
+  }
+})();

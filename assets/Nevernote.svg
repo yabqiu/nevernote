@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="tile" x2=".35" y2="1">
+      <stop stop-color="#8585ff"/><stop offset=".52" stop-color="#5658dd"/><stop offset="1" stop-color="#32379e"/>
+    </linearGradient>
+    <linearGradient id="paper" x2="0" y2="1">
+      <stop stop-color="#fff"/><stop offset="1" stop-color="#ebeefe"/>
+    </linearGradient>
+    <linearGradient id="fold" x1="0" y1="1" x2=".95" y2="0">
+      <stop stop-color="#f2f4ff"/><stop offset=".47" stop-color="#aab8fa"/><stop offset="1" stop-color="#6875da"/>
+    </linearGradient>
+    <linearGradient id="tab" x2="0" y2="1">
+      <stop stop-color="#ff9253"/><stop offset="1" stop-color="#ffcc73"/>
+    </linearGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="180%">
+      <feDropShadow dx="0" dy="16" stdDeviation="17" flood-color="#13174e" flood-opacity=".35"/>
+    </filter>
+    <path id="base" d="M512 100C692 100 782 100 844 162S906 314 906 512 906 800 844 862 692 924 512 924 224 924 162 862 100 710 100 512 100 224 162 162 332 100 512 100Z" transform="translate(0 -12) scale(1.018 1)"/>
+  </defs>
+  <use href="#base" fill="url(#tile)" filter="url(#shadow)"/>
+  <use href="#base" fill="none" stroke="#fff" stroke-opacity=".27" stroke-width="5"/>
+  <g filter="url(#shadow)">
+    <path fill="url(#paper)" d="M256 747V319Q256 266 309 266H414V694Q414 747 361 747Z"/>
+    <path fill="url(#fold)" d="M301 267Q342 267 376 326L605 711Q627 748 662 748H752L495 312Q468 266 428 266Z"/>
+    <path fill="url(#paper)" d="M610 263H715Q768 263 768 316V695Q768 748 715 748H661Q610 748 610 695Z"/>
+    <path fill="url(#tab)" d="M650 263H726V425L688 397 650 425Z"/>
+  </g>
+</svg>

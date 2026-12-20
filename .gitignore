@@ -1,0 +1,26 @@
+node_modules/
+dist/
+src-tauri/target/
+.nevernote/
+.env
+*.log
+test-results/
+playwright-report/
+.DS_Store
+/target
+
+# Local notes, migration reports and backups
+/imports-from-obsidian/
+/created-dates-recovered.csv
+/notes-without-created.txt
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+*.v1
+
+# Generated frontend and deployment files
+/src/bundle.js
+__pycache__/
+.aws-sam/
+samconfig.toml

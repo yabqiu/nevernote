@@ -34,3 +34,9 @@ objc2-app-kit = {version="0.3.2",default-features=false,features=["NSApplication
 [dev-dependencies]
 aws-smithy-http-client = { version = "1.6", features = ["test-util"] }
 http = "1"
+
+[target.'cfg(windows)'.dependencies]
+rfd = { version = "0.15", default-features = false }
+rusqlite = { version = "0.37", features = ["bundled-sqlcipher-vendored-openssl"] }
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
+chrono = "0.4"

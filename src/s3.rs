@@ -161,8 +161,8 @@ fn credential_context(cfg: &Value, vault: Option<&Vault>) -> Result<(String, Aes
     ))
 }
 fn credential_path(id: &str) -> Result<std::path::PathBuf> {
-    let home = std::env::var_os("HOME").ok_or("Home directory unavailable")?;
-    Ok(std::path::PathBuf::from(home)
+    let home = std::env::home_dir().ok_or("Home directory unavailable")?;
+    Ok(home
         .join(".nevernote")
         .join("credentials")
         .join(format!("{id}.enc")))
@@ -1113,6 +1113,7 @@ mod tests {
 
 #[test]
 fn local_credential_file() -> Result<()> {
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir()?;
     let file = dir.path().join("test.enc");
@@ -1124,6 +1125,7 @@ fn local_credential_file() -> Result<()> {
     let keys = Keys::parse(&msg)?;
     save_file(&file, &cipher, &id, &keys)?;
     let bytes = std::fs::read(&file)?;
+    #[cfg(unix)]
     assert_eq!(std::fs::metadata(&file)?.permissions().mode() & 0o077, 0);
     for secret in ["FAKEKEY", "fakeSecret"] {
         assert!(!String::from_utf8_lossy(&bytes).contains(secret))

@@ -91,7 +91,7 @@ export function securityUI(send) {
     $('s3SaveKeys').hidden = !encrypted;
     authMode.querySelector('[value="vault"]').disabled = !encrypted;
     $('s3KeyHint').textContent = encrypted
-      ? 'Keys are encrypted on this Mac when you close Settings or sync.'
+      ? 'Keys are encrypted on this device when you close Settings or sync.'
       : 'Keys are used for this session only. Enable encryption to save them.';
     if (authMode.value !== 'keys') wipeKeys();
   }

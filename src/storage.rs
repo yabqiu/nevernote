@@ -4,19 +4,40 @@ use regex::Regex;
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{fs, os::unix::fs::OpenOptionsExt, path::Path, sync::LazyLock};
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt;
+use std::{fs, path::Path, sync::LazyLock};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 static DATA: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)data:[a-z0-9.+/_-]+(?:;charset=[a-z0-9_-]+)?;base64,([a-z0-9+/]+=*)").unwrap()
 });
 
+#[cfg(unix)]
+fn single_link(path: &Path) -> std::io::Result<bool> {
+    use std::os::unix::fs::MetadataExt;
+    Ok(fs::metadata(path)?.nlink() == 1)
+}
+#[cfg(windows)]
+fn single_link(path: &Path) -> std::io::Result<bool> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+    };
+    let file = fs::File::open(path)?;
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: file owns the live handle and info is writable for the duration of the call.
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(info.nNumberOfLinks == 1)
+}
+
 fn connect(path: &Path) -> Result<Connection> {
-    fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .mode(0o600)
-        .open(path)?;
+    let mut options = fs::OpenOptions::new();
+    #[cfg(unix)]
+    options.mode(0o600);
+    options.create(true).append(true).open(path)?;
     let mut db = Connection::open(path)?;
     db.execute_batch("PRAGMA foreign_keys=ON;")?;
     let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
@@ -407,12 +428,11 @@ impl Store {
         Self::validate(db, Some(v))
     }
     pub fn encrypt(&mut self, path: &Path, v: Vault) -> Result<std::path::PathBuf> {
-        use std::os::unix::fs::MetadataExt;
         if self.1.is_some()
             || vault::encrypted(path)?
             || vault::ring_file(path).try_exists()?
             || path.is_symlink()
-            || fs::metadata(path)?.nlink() != 1
+            || !single_link(path)?
         {
             return Err(
                 "Expected a standalone plaintext database without an existing .nnkeys file.".into(),
@@ -457,10 +477,21 @@ impl Store {
         drop(checked);
         tmp.as_file().sync_all()?;
         v.persist(path)?;
+        // Windows cannot replace a file while SQLite holds an open handle.
+        #[cfg(windows)]
+        {
+            drop(lock);
+            self.0 = None;
+        }
         if let Err(e) = tmp.persist(path) {
             fs::remove_file(vault::ring_file(path))?;
+            #[cfg(windows)]
+            {
+                self.0 = Some(connect(path)?);
+            }
             return Err(e.into());
         }
+        #[cfg(unix)]
         drop(lock);
         self.0 = None;
         *self = Self::unlocked(path, v)?;

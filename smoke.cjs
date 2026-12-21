@@ -71,12 +71,23 @@ const { chromium } = require('playwright'),
         }),
     );
     await p.context().setOffline(true);
+    if (process.env.NEVERNOTE_WINDOWS_UI) await p.evaluate(() => window.nevernoteWindows = true);
     p.setDefaultTimeout(6000);
     await p.setContent(
       fs
         .readFileSync('src/index.html', 'utf8')
         .replace('/*bundle*/', () => fs.readFileSync('src/bundle.js', 'utf8')),
     );
+    if (process.env.NEVERNOTE_WINDOWS_UI) {
+      await p.click('#winSettings');
+      assert(await p.isVisible('#preferences'));
+      await p.click('#prefClose');
+      await p.selectOption('#winFile', 'backup');
+      assert.equal(await p.evaluate(()=>window.last.action), 'backup');
+      await p.keyboard.press('Control+,');
+      assert(await p.isVisible('#preferences'));
+      await p.click('#prefClose');
+    } else assert(await p.isHidden('#winActions'));
     await p.evaluate(()=>{document.body.inert=true;receive({op:'vaultLocked',error:'Enter your master password.'})});
     await p.click('#useRecovery');
     assert(await p.isVisible('#vaultKey'));

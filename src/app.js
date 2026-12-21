@@ -892,6 +892,31 @@ const prefs = preferences(
   },
   folderSync,
 );
+if (window.nevernoteWindows) {
+  $('winActions').hidden = false;
+  $('winSettings').onclick = () => window.openSettings();
+  const fileAction = action => {
+    if (action === 'new') window.createNote();
+    else if (action === 'import') window.openMarkdownImport();
+    else if (action) send('fileMenu', { action });
+  };
+  $('winFile').onchange = e => {
+    const action = e.target.value;
+    e.target.value = '';
+    fileAction(action);
+  };
+  $('newNote').title = 'New note (Ctrl+N)';
+  $('newNote').setAttribute('aria-keyshortcuts', 'Control+n');
+  $('count').title = 'Notes overview (Ctrl+1)';
+  $('emptyOverview').textContent = $('emptyOverview').textContent.replace('⌘N', 'Ctrl+N');
+  document.addEventListener('keydown', e => {
+    if (!e.ctrlKey || e.altKey || e.isComposing || document.querySelector('dialog[open]')) return;
+    const action = (e.shiftKey ? {i:'import'} : {n:'new',o:'open'})[e.key.toLowerCase()];
+    if (!action) return;
+    e.preventDefault();
+    if (!e.repeat) fileAction(action);
+  });
+}
 send('preferences');
 send('load');
 

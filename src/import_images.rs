@@ -2,6 +2,14 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
+#[cfg(windows)]
+pub fn choose() -> Option<Vec<PathBuf>> {
+    rfd::FileDialog::new()
+        .add_filter("Markdown", &["md", "markdown", "mdown"])
+        .pick_files()
+}
+
+#[cfg(target_os = "macos")]
 #[allow(deprecated)]
 pub fn choose() -> Option<Vec<PathBuf>> {
     use objc2_app_kit::{NSModalResponseOK, NSOpenPanel};

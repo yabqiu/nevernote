@@ -80,7 +80,7 @@ export function preferences(send, render, sync) {
     tabs.find(tab => tab.tabIndex === 0).focus();
   };
   document.addEventListener('keydown', (e) => {
-    if (e.metaKey && e.key === ',') {
+    if ((e.metaKey || (window.nevernoteWindows && e.ctrlKey)) && e.key === ',') {
       e.preventDefault();
       window.openSettings();
     }
@@ -111,7 +111,7 @@ export function preferences(send, render, sync) {
         return;
       }
       if (op === 'preferences') apply(data);
-      else status.textContent = 'Saved on this Mac';
+      else status.textContent = 'Saved locally';
     },
   };
 }

@@ -876,6 +876,8 @@
       background: var(--ui-hover, #eef1f8);
     }
     #clearSearch:hover { background: var(--ui-active, #dce2ff); color: var(--ui-strong, #343885); }
+    #winActions { display:flex; gap:8px; margin-bottom:10px; }
+    #winActions > * { flex:1; padding:4px; font-size:13px; }
     #listHeader { margin-top: 6px; gap: 4px; flex-wrap: nowrap; }
     #count { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     #newNote {
@@ -1604,6 +1606,17 @@
   </style>
   <div id="syncToast" hidden role="status"><span id="syncLabel"></span><progress id="syncMeter" aria-label="Sync progress"></progress></div>
   <aside id="sidebar" hidden>
+    <div id="winActions" hidden>
+      <select id="winFile" aria-label="File">
+        <option value="">File</option>
+        <option value="new">New Note</option>
+        <option value="import">Import Markdown…</option>
+        <option value="open">Open Database…</option>
+        <option value="default">Open Default Database</option>
+        <option value="backup">Back Up Database…</option>
+      </select>
+      <button id="winSettings">Settings</button>
+    </div>
     <div id="searchBox">
     <input
       id="search"

@@ -1,3 +1,4 @@
+#![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 use aes_gcm::{
     Aes256Gcm, KeyInit, Nonce,
     aead::{Aead, OsRng, rand_core::RngCore},
@@ -43,13 +44,13 @@ fn open(pass: &str, data: &[u8]) -> Result<Vec<u8>> {
         .map_err(|_| "Wrong password or damaged vault".into())
 }
 fn write(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    #[cfg(unix)]
     use std::os::unix::fs::OpenOptionsExt;
     let tmp = path.with_extension(format!("{}.tmp", OsRng.next_u64()));
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&tmp)?;
+    let mut options = fs::OpenOptions::new();
+    #[cfg(unix)]
+    options.mode(0o600);
+    let mut file = options.write(true).create_new(true).open(&tmp)?;
     file.write_all(data)?;
     file.sync_all()?;
     fs::rename(tmp, path)
@@ -86,7 +87,9 @@ fn sync(v: &Value, mut notes: Value) -> Result<Value> {
     Ok(notes)
 }
 fn main() {
-    let dir = std::path::PathBuf::from(std::env::var_os("HOME").unwrap()).join(".nevernote");
+    let dir = std::env::home_dir()
+        .expect("Missing user home")
+        .join(".nevernote");
     fs::create_dir_all(&dir).unwrap();
     desktop::run(dir.join("nevernote.db"));
 }

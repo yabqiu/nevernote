@@ -55,7 +55,37 @@ impl View {
         let id = window.id();
         let drag_proxy = proxy.clone();
         let dragging = std::cell::Cell::new(false);
-        let web = wry::WebViewBuilder::new()
+        #[cfg(windows)]
+        let mut context = wry::WebContext::new(Some(
+            std::env::home_dir()
+                .ok_or("Missing user home")?
+                .join(".nevernote/webview"),
+        ));
+        // NavigateToString cannot load our multi-megabyte offline editor in WebView2.
+        #[cfg(windows)]
+        let builder = wry::WebViewBuilder::new_with_web_context(&mut context)
+            .with_custom_protocol("nevernote".into(), |_, _| {
+                let html =
+                    include_str!("index.html").replace("/*bundle*/", include_str!("bundle.js"));
+                wry::http::Response::builder()
+                    .header("Content-Type", "text/html; charset=utf-8")
+                    .header("Cache-Control", "no-store")
+                    .body(std::borrow::Cow::Owned(html.into_bytes()))
+                    .unwrap()
+            })
+            .with_url("nevernote://localhost/")
+            .with_navigation_handler(|url| {
+                matches!(
+                    url.as_str(),
+                    "http://nevernote.localhost/" | "nevernote://localhost/" | "about:blank"
+                )
+            })
+            .with_initialization_script("window.nevernoteWindows = true;");
+        #[cfg(not(windows))]
+        let builder = wry::WebViewBuilder::new()
+            .with_navigation_handler(|url| url == "about:blank")
+            .with_html(include_str!("index.html").replace("/*bundle*/", include_str!("bundle.js")));
+        let web = builder
             .with_drag_drop_handler(move |event| {
                 use wry::DragDropEvent;
                 let valid = |paths: &[PathBuf]| {
@@ -93,8 +123,6 @@ impl View {
                 }
             })
             .with_initialization_script(format!("window.standaloneNote = {};", json!(note)))
-            .with_html(include_str!("index.html").replace("/*bundle*/", include_str!("bundle.js")))
-            .with_navigation_handler(|url| url == "about:blank")
             .with_ipc_handler(move |req| {
                 if let Ok(msg) = serde_json::from_str(req.body()) {
                     let _ = proxy.send_event(Message::Request(id, msg));
@@ -529,6 +557,17 @@ pub fn run(default_path: PathBuf) {
                     views[&id].receive(&json!({"op":op,"error":"Legacy sync unavailable."}));
                     return;
                 }
+                #[cfg(windows)]
+                if op == "fileMenu" {
+                    let action = match msg["action"].as_str() {
+                        Some("open") => DatabaseAction::Open,
+                        Some("default") => DatabaseAction::Default,
+                        Some("backup") => DatabaseAction::Backup,
+                        _ => return,
+                    };
+                    let _ = proxy.send_event(Message::Database(action));
+                    return;
+                }
                 if op == "saveAttachment" {
                     if let Err(e) = save_attachment(&msg) {
                         database_alert("Cannot save attachment", &e.to_string(), false);
@@ -714,7 +753,12 @@ fn install_menu(
     let target = MenuTarget::alloc(mtm).set_ivars(proxy);
     // SAFETY: MenuTarget inherits NSObject's designated initializer.
     let target: objc2::rc::Retained<MenuTarget> = unsafe { objc2::msg_send![super(target), init] };
-    add(&app_menu, "About Nevernote", sel!(orderFrontStandardAboutPanel:), "");
+    add(
+        &app_menu,
+        "About Nevernote",
+        sel!(orderFrontStandardAboutPanel:),
+        "",
+    );
     app_menu.addItem(&NSMenuItem::separatorItem(mtm));
     let settings = add(&app_menu, "Settings…", sel!(openSettings:), ",");
     // The event loop retains the target for the lifetime of the menu.
@@ -850,6 +894,7 @@ enum DatabaseAction {
     Backup,
 }
 
+#[cfg(target_os = "macos")]
 fn backup_filename(date: &objc2_foundation::NSDate, zone: &objc2_foundation::NSTimeZone) -> String {
     use objc2_foundation::{NSDateFormatter, NSLocale, NSString};
     let formatter = NSDateFormatter::new();
@@ -861,6 +906,7 @@ fn backup_filename(date: &objc2_foundation::NSDate, zone: &objc2_foundation::NST
     format!("Nevernote-{}.db", formatter.stringFromDate(date))
 }
 
+#[cfg(target_os = "macos")]
 #[test]
 fn backup_filename_uses_local_calendar_date() {
     use objc2_foundation::{NSDate, NSTimeZone};
@@ -876,6 +922,7 @@ fn backup_filename_uses_local_calendar_date() {
     }
 }
 
+#[cfg(target_os = "macos")]
 #[allow(deprecated)]
 fn database_path(
     action: DatabaseAction,
@@ -925,6 +972,7 @@ fn database_path(
     Some(PathBuf::from(url.path()?.to_string()))
 }
 
+#[cfg(target_os = "macos")]
 fn database_alert(title: &str, detail: &str, confirm: bool) -> bool {
     use objc2_foundation::{MainThreadMarker, NSString};
     let alert = objc2_app_kit::NSAlert::new(MainThreadMarker::new().unwrap());
@@ -937,10 +985,50 @@ fn database_alert(title: &str, detail: &str, confirm: bool) -> bool {
     alert.runModal() == 1000
 }
 
+#[cfg(windows)]
+fn database_path(
+    action: DatabaseAction,
+    default: &std::path::Path,
+    protected: bool,
+) -> Option<PathBuf> {
+    let dialog = rfd::FileDialog::new();
+    match action {
+        DatabaseAction::Default => Some(default.to_owned()),
+        DatabaseAction::Open => dialog
+            .add_filter("Nevernote", &["db", "sqlite", "sqlite3", "nnbak"])
+            .pick_file(),
+        DatabaseAction::Backup => {
+            let ext = if protected { "nnbak" } else { "db" };
+            dialog
+                .add_filter("Nevernote backup", &[ext])
+                .set_file_name(format!(
+                    "Nevernote-{}.{}",
+                    chrono::Local::now().format("%Y-%m-%d"),
+                    ext
+                ))
+                .save_file()
+        }
+    }
+}
+
+#[cfg(windows)]
+fn database_alert(title: &str, detail: &str, confirm: bool) -> bool {
+    use rfd::{MessageButtons, MessageDialog, MessageDialogResult};
+    let buttons = if confirm {
+        MessageButtons::OkCancel
+    } else {
+        MessageButtons::Ok
+    };
+    MessageDialog::new()
+        .set_title(title)
+        .set_description(detail)
+        .set_buttons(buttons)
+        .show()
+        == MessageDialogResult::Ok
+}
+
 fn save_attachment(msg: &Value) -> Result<(), Box<dyn std::error::Error>> {
     use base64::{Engine, engine::general_purpose::STANDARD};
-    use objc2_app_kit::{NSModalResponseOK, NSSavePanel};
-    use objc2_foundation::{MainThreadMarker, NSString};
     use std::io::Write;
     let name = msg["name"]
         .as_str()
@@ -952,19 +1040,28 @@ fn save_attachment(msg: &Value) -> Result<(), Box<dyn std::error::Error>> {
             .and_then(|s| s.strip_prefix("data:application/octet-stream;base64,"))
             .ok_or("Invalid attachment")?,
     )?;
-    let panel = NSSavePanel::savePanel(MainThreadMarker::new().unwrap());
-    panel.setNameFieldStringValue(&NSString::from_str(name));
-    panel.setMessage(Some(&NSString::from_str("Save attachment to a new file")));
-    if panel.runModal() != NSModalResponseOK {
+    #[cfg(windows)]
+    let Some(path) = rfd::FileDialog::new().set_file_name(name).save_file() else {
         return Ok(());
-    }
-    let path = PathBuf::from(
-        panel
-            .URL()
-            .and_then(|url| url.path())
-            .ok_or("Invalid destination")?
-            .to_string(),
-    );
+    };
+    #[cfg(target_os = "macos")]
+    let path = {
+        use objc2_app_kit::{NSModalResponseOK, NSSavePanel};
+        use objc2_foundation::{MainThreadMarker, NSString};
+        let panel = NSSavePanel::savePanel(MainThreadMarker::new().unwrap());
+        panel.setNameFieldStringValue(&NSString::from_str(name));
+        panel.setMessage(Some(&NSString::from_str("Save attachment to a new file")));
+        if panel.runModal() != NSModalResponseOK {
+            return Ok(());
+        }
+        PathBuf::from(
+            panel
+                .URL()
+                .and_then(|url| url.path())
+                .ok_or("Invalid destination")?
+                .to_string(),
+        )
+    };
     let mut tmp = tempfile::NamedTempFile::new_in(path.parent().ok_or("Invalid folder")?)?;
     tmp.write_all(&bytes)?;
     tmp.persist_noclobber(path)?;

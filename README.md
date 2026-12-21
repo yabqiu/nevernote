@@ -1,6 +1,6 @@
 # Nevernote
 
-A local-first macOS notebook built with Rust, Tao, Wry and SQLite. It includes a rich text editor, full-text and tag search, Markdown import, embedded attachments, offline Mermaid diagrams and optional sync.
+A local-first notebook for macOS and Windows built with Rust, Tao, Wry and SQLite. It includes a rich text editor, full-text and tag search, Markdown import, embedded attachments, offline Mermaid diagrams and optional sync.
 
 ## Build on macOS
 
@@ -14,6 +14,14 @@ open dist/Nevernote.app
 ```
 
 Run `npm run build` before compiling Rust or testing after frontend changes. The Rust binary embeds the generated `src/bundle.js`.
+
+## Windows x64 portable edition
+
+Extract the entire ZIP into a writable folder, then run `Nevernote.exe`. No Nevernote installer is needed. This build uses the [Microsoft Edge WebView2 Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/). Install the x64 runtime first if Windows does not already have it.
+
+Notes and settings live under `%USERPROFILE%\.nevernote`, outside the extracted folder. Use **File → Back Up Database** before moving data between computers. **Settings → Sync** also supports restoring an encrypted S3 vault. Use Ctrl+N for a new note, Ctrl+K to search, Ctrl+F to find in a note, Ctrl+Shift+I to import Markdown and Ctrl+, to open Settings.
+
+To build from source, use PowerShell 7, Rust stable for x86_64-pc-windows-msvc, Visual Studio C++ Build Tools with the Windows SDK, Node.js 24, Perl, CMake and NASM. Run `./package-windows.ps1` from the repository root. It creates the executable, ZIP and SHA-256 checksum in the build and distribution directories. SQLCipher links to bundled OpenSSL. Optional external code formatters are not included.
 
 ## Tests
 
@@ -47,7 +55,7 @@ Nevernote connects directly to S3 with the AWS SDK for Rust. No AWS CLI installa
 - Choose **AWS profile** or **Access keys**. Named profiles use shared AWS credentials and config files. Profiles requiring an external credential process are unsupported. SSO requires an active session.
 - **Save encrypted keys** protects both AWS keys in a local AES-256-GCM file under `~/.nevernote/credentials/` with the unlocked vault secret. The file is scoped to the vault and bucket. Existing files retain their original region namespace. Complete keys are also saved when closing Settings or syncing an encrypted database. **Saved keys · Encrypted file** reuses them without displaying them. Re-enter AWS credentials once after upgrading from Keychain storage. Plaintext databases can test or restore using temporary credentials. Backups contain no AWS credentials.
 - **Test Connection** uses the current fields without syncing notes or saving credentials. It lists the prefix, conditionally writes a random 32-byte object, checks the downloaded bytes and attempts cleanup. Grant DeleteObject or DeleteObjectVersion on `.nevernote-test-*` in that folder for cleanup. A cleanup warning includes the leftover key. Permissions on individual sync objects can differ.
-- On another Mac, start with an empty, unencrypted database and choose **Restore from S3** before enabling encryption. Use the same master password or recovery key. The restored local database is encrypted automatically. If the current database is already encrypted or contains notes, Restore from S3 asks for confirmation and opens a separate encrypted database after download. The previous file remains intact. Use File → Open Default Database to return to the default file or File → Open Database… for another file. Use Sync now for routine updates.
+- On another computer, start with an empty, unencrypted database and choose **Restore from S3** before enabling encryption. Use the same master password or recovery key. The restored local database is encrypted automatically. If the current database is already encrypted or contains notes, Restore from S3 asks for confirmation and opens a separate encrypted database after download. The previous file remains intact. Use File → Open Default Database to return to the default file or File → Open Database… for another file. Use Sync now for routine updates.
 - **Auto sync** is off by default. Select 1, 5, 10, 15, 30 or 60 minutes in **Settings → Sync**. First complete **Sync now** with the intended destination and authentication settings. Automatic sync runs once per interval while the database is unlocked and Nevernote is running. Changing the destination pauses automatic sync until a successful manual sync. A single timer serves all open windows. Progress counts changed notes, including the time spent transferring their attachments.
 - Each successful sync records per-note digests in the encrypted database. A one-sided change propagates even with clock skew. When both devices changed a note, the remote revision keeps the original ID and the local version becomes a separate **(Conflict copy)** note. Concurrent deletion and editing keep the original deleted and preserve the edited text in a copy. The first sync after upgrading also preserves both versions when no common baseline exists. Edits made during transfer are left for the next sync. A concurrent manifest update triggers one automatic retry.
 - Notes, attachments and the index are encrypted locally before transfer. S3 sees random object names, sizes, timing, a vault identifier and wrapped keys. Authenticated encryption detects modification but cannot prevent deletion or replay of older versions. Superseded objects remain in S3. Do not expire objects based on age alone.

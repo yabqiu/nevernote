@@ -54,6 +54,13 @@ pub fn format(dir: &Path, lang: &str, source: &str) -> Result<String, String> {
         dir.parent().unwrap_or(dir).join(".cargo/bin").join(bin),
     ]
     .into_iter()
+    .map(|p| {
+        if cfg!(windows) {
+            p.with_extension("exe")
+        } else {
+            p
+        }
+    })
     .find(|p| p.is_file())
     .ok_or_else(|| format!("{} is not installed", bin.to_string_lossy()))?;
     let mut input = tempfile::tempfile().map_err(|e| e.to_string())?;
@@ -61,8 +68,14 @@ pub fn format(dir: &Path, lang: &str, source: &str) -> Result<String, String> {
         .write_all(source.as_bytes())
         .and_then(|_| input.rewind())
         .map_err(|e| e.to_string())?;
-    let out = Command::new(path)
-        .current_dir("/")
+    let mut command = Command::new(path);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
+    }
+    let out = command
+        .current_dir(if cfg!(windows) { dir } else { Path::new("/") })
         .env("CHECKPOINT_DISABLE", "1")
         .env_remove("TF_CLI_ARGS")
         .env_remove("TF_CLI_ARGS_fmt")

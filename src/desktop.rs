@@ -30,6 +30,14 @@ struct View {
     note: Option<String>,
 }
 impl View {
+    fn reveal(&self) {
+        if !self.window.is_visible() {
+            self.window.set_visible(true);
+        }
+        self.window.set_minimized(false);
+        self.window.set_focus();
+    }
+
     fn create(
         events: &EventLoopWindowTarget<Message>,
         proxy: EventLoopProxy<Message>,
@@ -230,10 +238,16 @@ pub fn run(default_path: PathBuf) {
                 }
                 return;
             }
+            #[cfg(target_os = "macos")]
+            Event::Reopen { .. } => {
+                if let Some(main) = views.values().find(|v| v.note.is_none()) {
+                    main.reveal();
+                }
+                return;
+            }
             Event::UserEvent(Message::NewNote) => {
                 if let Some(main) = views.values().find(|v| v.note.is_none()) {
-                    main.window.set_minimized(false);
-                    main.window.set_focus();
+                    main.reveal();
                     let _ = main.web.evaluate_script("window.createNote?.()");
                 } else {
                     // Only standalone note windows remain. Load the database before creating.
@@ -249,7 +263,9 @@ pub fn run(default_path: PathBuf) {
                 return;
             }
             Event::UserEvent(Message::ImportMarkdown) => {
-                if let Some(v) = views.values().find(|v| v.window.is_focused()) {
+                if let Some(v) = views.values().find(|v| v.window.is_focused())
+                    .or_else(|| views.values().find(|v| v.note.is_none())) {
+                    v.reveal();
                     let _ = v.web.evaluate_script("window.openMarkdownImport?.()");
                 }
                 return;
@@ -276,7 +292,9 @@ pub fn run(default_path: PathBuf) {
                 return;
             }
             Event::UserEvent(Message::Settings) => {
-                if let Some(v) = views.values().find(|v| v.window.is_focused()) {
+                if let Some(v) = views.values().find(|v| v.window.is_focused())
+                    .or_else(|| views.values().find(|v| v.note.is_none())) {
+                    v.reveal();
                     let _ = v.web.evaluate_script("window.openSettings?.()");
                 }
                 return;
@@ -286,6 +304,12 @@ pub fn run(default_path: PathBuf) {
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
+                // Keep the main WebView, pending edits and sync timer alive between Dock clicks.
+                #[cfg(target_os = "macos")]
+                if let Some(main) = views.get(&window_id).filter(|v| v.note.is_none()) {
+                    main.window.set_visible(false);
+                    return;
+                }
                 import_files.remove(&window_id);
                 views.remove(&window_id);
                 if views.is_empty() {
@@ -690,6 +714,8 @@ fn install_menu(
     let target = MenuTarget::alloc(mtm).set_ivars(proxy);
     // SAFETY: MenuTarget inherits NSObject's designated initializer.
     let target: objc2::rc::Retained<MenuTarget> = unsafe { objc2::msg_send![super(target), init] };
+    add(&app_menu, "About Nevernote", sel!(orderFrontStandardAboutPanel:), "");
+    app_menu.addItem(&NSMenuItem::separatorItem(mtm));
     let settings = add(&app_menu, "Settings…", sel!(openSettings:), ",");
     // The event loop retains the target for the lifetime of the menu.
     let new_note = add(&file, "New Note", sel!(newNote:), "n");
@@ -703,6 +729,8 @@ fn install_menu(
         default_db.setTarget(Some(&target));
         backup.setTarget(Some(&target));
     }
+    file.addItem(&NSMenuItem::separatorItem(mtm));
+    add(&file, "Close Window", sel!(performClose:), "w");
     file.addItem(&NSMenuItem::separatorItem(mtm));
     let import = add(&file, "Import Markdown…", sel!(importMarkdown:), "i");
     import.setKeyEquivalentModifierMask(Flags::Command | Flags::Shift);

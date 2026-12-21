@@ -19,8 +19,25 @@ const { chromium } = require('playwright'),
               queueMicrotask(() => receive({ op: v.op, data: this.prefs || {} }));
               return;
             }
-            if (['settings', 'configure', 'test'].includes(v.op)) {
-              queueMicrotask(() => receive({ op: v.op, data: v.op === 'configure' ? v : {} }));
+            if(v.op==='s3Refresh'){
+              if(this.workspace)queueMicrotask(()=>receive({op:'s3State',data:this.workspace}));
+              return;
+            }
+            if(v.op==='s3Draft'){
+              if(this.workspace)this.workspace.config=v;
+              return;
+            }
+            if (v.op==='s3Test') {
+              queueMicrotask(()=>receive({op:v.op,data:{listed:true,written:true,read:true,cleaned:true}}));
+              return;
+            }
+            if (['s3SaveKeys','s3ForgetKeys','s3Sync'].includes(v.op)) {
+              const data={uploaded:0,downloaded:0};
+              queueMicrotask(()=>receive({op:v.op==='s3Sync'?'s3Done':v.op,data}));
+              return;
+            }
+            if (v.op === 'vaultPrepare') {
+              queueMicrotask(() => receive({op:v.op,data:{recovery:'test-key'}}));
               return;
             }
             if (v.op === 'formatCode') {
@@ -60,6 +77,14 @@ const { chromium } = require('playwright'),
         .readFileSync('src/index.html', 'utf8')
         .replace('/*bundle*/', () => fs.readFileSync('src/bundle.js', 'utf8')),
     );
+    await p.evaluate(()=>{document.body.inert=true;receive({op:'vaultLocked',error:'Enter your master password.'})});
+    await p.click('#useRecovery');
+    assert(await p.isVisible('#vaultKey'));
+    await p.click('#useRecovery');
+    await p.fill('#vaultOld','test master password');
+    await p.evaluate(()=>receive({op:'vaultUnlock',security:{encrypted:true}}));
+    await p.waitForSelector('#vaultDialog',{state:'hidden'});
+    assert.equal(await p.inputValue('#vaultOld'),'');
     assert(await p.isVisible('#overview'));
     assert(await p.isHidden('#notePane'));
     assert.equal(await p.innerText('#totalNotes'), '0');
@@ -830,14 +855,85 @@ const { chromium } = require('playwright'),
     assert.equal(await rowButton.evaluate(el => getComputedStyle(el).paddingTop), '7px');
     await p.check('#showDate');
     assert.equal(await rowButton.evaluate(el => getComputedStyle(el).paddingTop), '16px');
+    await p.click('#securityTab');
+    assert.equal(await p.locator('#rememberVault,#lockedWorkspace').count(),0);
+    await p.click('#syncTab');
+    assert(await p.isHidden('#sync'));
+    assert.equal(await p.innerText('#syncVault'),'Sync now');
+    assert(await p.isVisible('#restoreVault'));
+    await p.click('#restoreVault');
+    assert(await p.isVisible('#restoreHint'));
+    await p.click('#vaultCancel');
+    assert.equal(await p.locator('#s3Bucket,#s3Folder,#s3Browse,#s3Root,#s3Up,#workspaceList,#newWorkspace').count(),0);
+    await p.fill('#s3Path','s3://test-bucket/work/');
+    await p.selectOption('#s3Auth','keys');
+    assert(await p.isHidden('#s3Profile'));
+    await p.fill('#s3Access','TESTONLY');
+    await p.fill('#s3Secret','testSecret');
+    await p.click('#s3Test');
+    assert.match(await p.innerText('#s3Result'),/Write passed. Read verified. Test object removed/);
+    assert.deepEqual(await p.evaluate(()=>[last.op,last.s3Path,last.auth]),['s3Test','s3://test-bucket/work/','keys']);
+    assert.equal(await p.inputValue('#s3Secret'),'testSecret');
+    assert(await p.isEnabled('#syncVault'));
+    await p.click('#s3SaveKeys');
+    assert.equal(await p.inputValue('#s3Secret'),'');
+    assert.equal(await p.inputValue('#s3Auth'),'vault');
+    await p.click('#syncVault');
+    assert.deepEqual(await p.evaluate(()=>[last.auth,last.s3Path,'secretKey' in last]),['vault','s3://test-bucket/work/',false]);
+    await p.click('#s3ForgetKeys');
+    assert(await p.isVisible('#s3Access'));
+    await p.selectOption('#s3Auth','profile');
+    await p.evaluate(()=>receive({op:'s3State',data:window.ipc.workspace={config:{s3Path:'s3://shared-example/root/Alice',region:'us-west-2',auth:'vault'}}}));
+    assert.equal(await p.inputValue('#s3Path'),'s3://shared-example/root/Alice');
+    assert.equal(await p.locator('#s3Region').count(),0);
+    assert.equal(await p.inputValue('#syncInterval'),'0');
+    await p.selectOption('#syncInterval','5');
+    assert.equal(await p.evaluate(()=>last.interval),'5');
+    await p.evaluate(()=>receive({op:'s3Progress',data:{stage:'Downloading',done:2,total:5}}));
+    assert.equal(await p.locator('#s3Progress').evaluate(el=>el.position),0.4);
+    assert(await p.isDisabled('#syncVault'));
+    assert.match(await p.innerText('#s3Result'),/Downloading.*2 \/ 5/);
+    await p.evaluate(()=>receive({op:'s3Done',data:{uploaded:1,downloaded:2,conflicts:1}}));
+    assert.match(await p.innerText('#s3Result'),/1 conflict copy saved/);
+    assert(await p.isHidden('#s3Progress'));
+    await p.fill('#s3Path','s3://shared-example/teams');
+    await p.click('#prefClose');
+    await p.evaluate(()=>receive({op:'s3Progress',data:{stage:'Uploading',done:1,total:3}}));
+    assert(await p.isVisible('#syncToast'));
+    await p.evaluate(()=>receive({op:'s3Done',data:{uploaded:3,downloaded:0}}));
+    await p.evaluate(()=>document.getElementById('s3Path').value='stale');
+    await p.keyboard.press('Meta+,');
+    await p.click('#syncTab');
+    assert.equal(await p.inputValue('#s3Path'),'s3://shared-example/teams');
+    assert.equal(await p.inputValue('#syncInterval'),'5');
+    assert.equal(await p.inputValue('#s3Auth'),'vault');
+    assert.equal(await p.inputValue('#s3Secret'),'');
+    await p.evaluate(()=>receive({op:'vaultStatus',security:{encrypted:false}}));
+    await p.click('#securityTab');
+    await p.click('#enableVault');
+    assert.equal(await p.inputValue('#generatedKey'),'test-key');
+    await p.fill('#vaultNew','test master password');
+    await p.fill('#vaultRepeat','test master password');
+    await p.click('#vaultSubmit');
+    assert.match(await p.innerText('#vaultError'), /Save your recovery key/);
+    await p.click('#vaultCancel');
     await p.click('#syncTab');
     assert.equal(await p.locator('#sidebar #sync').count(), 0);
+    assert(await p.isVisible('#restoreVault'));
+    assert(await p.isHidden('#syncVault'));
     await p.click('#syncPanel #sync');
-    await p.click('#dismiss');
+    await p.waitForSelector('#folder');
+    await p.click('#cancel');
     await p.click('#prefClose');
     await p.keyboard.press('Meta+,');
     await p.waitForSelector('#preferences');
     await p.click('#importTab');
+    assert(await p.locator('#defaultImportTags').evaluate(input => {
+      const text = document.createRange();
+      text.selectNodeContents(input.closest('label').firstChild);
+      const label = text.getBoundingClientRect(), field = input.getBoundingClientRect();
+      return Math.abs(label.y + label.height / 2 - field.y - field.height / 2) < 2;
+    }), 'Import tag label and input should be vertically centered');
     assert.equal(await p.inputValue('#defaultImportTags'), 'Evernote');
     for (const value of ['Work, Reading', '']) {
       await p.fill('#defaultImportTags', value);
@@ -863,14 +959,6 @@ const { chromium } = require('playwright'),
     await p.keyboard.press('Meta+,');
     await p.click('#syncTab');
     await p.click('#sync');
-    await p.waitForSelector('#remote');
-    assert.equal(await p.inputValue('#functionName'), 'nevernote-sync');
-    await p.fill('#shared', 'sample');
-    await p.click('#probe');
-    assert.match(await p.innerText('#feedback'), /Connected/);
-    await p.click('#storeConfig');
-    assert.equal(await p.inputValue('#shared'), '');
-    await p.click('#folderMode');
     await p.waitForSelector('#folder');
     await p.click('#cancel');
     await p.click('#prefClose');

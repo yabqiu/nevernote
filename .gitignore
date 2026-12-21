@@ -24,3 +24,6 @@ playwright-report/
 __pycache__/
 .aws-sam/
 samconfig.toml
+
+*.nnkeys
+*.nnbak

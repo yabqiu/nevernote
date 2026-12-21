@@ -1,17 +1,21 @@
 [package]
 name = "nevernote"
-version = "0.1.0"
+version = "0.0.5"
 edition = "2024"
 
 [dependencies]
+aws-config = { version = "1.15", default-features = false, features = ["rt-tokio", "default-https-client", "sso"] }
+aws-sdk-s3 = { version = "1.166", default-features = false, features = ["rt-tokio", "default-https-client"] }
+tokio = { version = "1", features = ["rt", "time", "net"] }
 aes-gcm = "0.10.3"
 argon2 = "0.5.3"
 base64 = "0.22"
 regex = "1"
-rusqlite = { version = "0.37", features = ["bundled"] }
-security-framework = "3.7"
+rusqlite = { version = "0.37", features = ["bundled-sqlcipher"] }
 serde_json = "1.0.151"
 sha2 = "0.10"
+zeroize = "1"
+
 tao = "0.35.3"
 tempfile = "3.27.0"
 wry = "0.55.1"
@@ -26,3 +30,7 @@ panic="abort"
 objc2 = "0.6.4"
 objc2-foundation = {version="0.3.2",default-features=false,features=["NSString","NSDate","NSDateFormatter","NSFormatter","NSLocale","NSTimeZone"]}
 objc2-app-kit = {version="0.3.2",default-features=false,features=["NSApplication","NSMenu","NSMenuItem","NSEvent","NSImage","NSAlert"]}
+
+[dev-dependencies]
+aws-smithy-http-client = { version = "1.6", features = ["test-util"] }
+http = "1"

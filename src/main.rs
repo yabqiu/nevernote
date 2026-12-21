@@ -9,19 +9,21 @@ use std::{fs, io::Write, path::Path};
 mod desktop;
 mod formatter;
 mod import_images;
-mod lambda;
+mod s3;
 mod storage;
+mod vault;
+mod workspaces;
 type Result<T> = std::result::Result<T, String>;
 fn cipher(pass: &str, salt: &[u8]) -> Result<Aes256Gcm> {
-    let mut key = [0; 32];
+    let mut key = zeroize::Zeroizing::new([0; 32]);
     argon2::Argon2::new(
         argon2::Algorithm::Argon2id,
         argon2::Version::V0x13,
         argon2::Params::new(65536, 3, 4, None).unwrap(),
     )
-    .hash_password_into(pass.as_bytes(), salt, &mut key)
+    .hash_password_into(pass.as_bytes(), salt, &mut *key)
     .map_err(|e| e.to_string())?;
-    Ok(Aes256Gcm::new((&key).into()))
+    Ok(Aes256Gcm::new((&*key).into()))
 }
 fn seal(pass: &str, data: &[u8]) -> Result<Vec<u8>> {
     let mut buf = vec![0; 28];

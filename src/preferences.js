@@ -76,6 +76,7 @@ export function preferences(send, render, sync) {
     if (document.body.inert || document.querySelector('dialog[open]')) return;
     $('blocks').hidden = true;
     panel.showModal();
+    if ($('s3Fields').getAttribute('aria-busy') !== 'true') send('s3Refresh');
     tabs.find(tab => tab.tabIndex === 0).focus();
   };
   document.addEventListener('keydown', (e) => {
@@ -92,7 +93,7 @@ export function preferences(send, render, sync) {
       $('sizeLabel').textContent = size + ' px';
     }
   }
-  panel.onchange = save;
+  panel.onchange = e => { if (!e.target.closest('#securityPanel,#syncPanel')) save(); };
   panel.addEventListener('close', () => {
     if ($('defaultImportTags').value !== importTags) save();
   });

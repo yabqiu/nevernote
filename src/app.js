@@ -1,3 +1,4 @@
+import { securityUI } from './security.js';
 import { overview } from './overview.js';
 import { mergeSoftLines } from './soft-breaks.js';
 import { setupFind } from './find-note.js';
@@ -446,28 +447,25 @@ function save() {
 }
 window.noteChanges = (changes) => {
   if (!ready) return;
-  const old = notes[id];
   Object.assign(notes, changes);
   if (!id) return showOverview();
   if (notes[id]?.deleted) {
     if (standalone) return;
     if (live().length) select(live()[0]);
     else add();
-  } else if (changes[id] && old?.time !== notes[id].time) {
+  } else if (changes[id]) {
     const scroll = edit.scrollTop;
     select(id);
     edit.scrollTop = scroll;
   } else render();
 };
-window.receive = ({ error, data, op, request }) => {
+const vaultUI = securityUI(send);
+window.receive = ({ error, data, op, request, security }) => {
+  if (op?.startsWith('vault') || op?.startsWith('s3')) return vaultUI(op, data, error, security);
   if (op === 'formatCode') return formatReply(request, data, error);
   if (op === 'preferences' || op === 'setPreferences') {
     prefs.receive(op, data, error);
     return;
-  }
-  if (['settings', 'configure', 'test', 'lambda'].includes(op)) {
-    remoteReply(op, data, error);
-    if (op !== 'lambda' || error) return;
   }
   if (op === 'search' && !error) {
     if (data.query === $('search').value.trim().toLowerCase())
@@ -491,12 +489,7 @@ window.receive = ({ error, data, op, request }) => {
     else if (notes[id] && !notes[id].deleted) select(id);
     else if (live().length) select(live()[0]);
     else add();
-    status.textContent =
-      op === 'lambda'
-        ? 'Synced with Lambda'
-        : status.textContent === 'Syncing…'
-          ? 'Merged with folder'
-          : 'Local workspace';
+    status.textContent = status.textContent === 'Syncing…' ? 'Merged with folder' : 'Local workspace';
   } else status.textContent = 'Saved locally';
 };
 function showSidebar(visible) {
@@ -897,7 +890,7 @@ const prefs = preferences(
   () => {
     if (ready) render();
   },
-  () => sync(),
+  folderSync,
 );
 send('preferences');
 send('load');
@@ -1029,64 +1022,3 @@ search.onkeydown = (e) => {
 document.addEventListener('pointerdown', (e) => {
   if (!menu.contains(e.target)) menu.hidden = true;
 });
-
-const remote = $('remote'),
-  feedback = $('feedback'),
-  controls = $('remoteFields');
-const params = () => ({
-  function: $('functionName').value.trim(),
-  profile: $('profile').value.trim(),
-  region: $('region').value.trim(),
-  key: $('shared').value.trim(),
-});
-function request(op) {
-  controls.disabled = true;
-  feedback.className = '';
-  feedback.textContent = {
-    settings: 'Loading settings…',
-    configure: 'Saving…',
-    test: 'Testing connection…',
-    lambda: 'Syncing notes…',
-  }[op];
-  send(op, op === 'settings' ? {} : params());
-}
-function sync() {
-  remote.showModal();
-  request('settings');
-}
-function remoteReply(op, data, error) {
-  controls.disabled = false;
-  feedback.className = error ? 'bad' : '';
-  if (error) {
-    feedback.textContent = error;
-    return;
-  }
-  if (op === 'settings' || op === 'configure') {
-    $('functionName').value = data.function || 'nevernote-sync';
-    $('profile').value = data.profile || 'default';
-    $('region').value = data.region || 'us-east-1';
-    $('shared').value = '';
-    $('shared').placeholder = data.function
-      ? 'Saved in Keychain · leave blank to reuse'
-      : '32 bytes, Base64 encoded';
-    feedback.textContent =
-      op === 'configure'
-        ? 'Settings saved.'
-        : 'Test before syncing. Sync now uses the fields above.';
-  } else if (op === 'test') feedback.textContent = 'Connected. No notes transferred.';
-  else remote.close();
-}
-remote.oncancel = (e) => {
-  if (controls.disabled) e.preventDefault();
-};
-remote.onclose = () => {
-  $('shared').value = '';
-};
-$('dismiss').onclick = () => remote.close();
-$('probe').onclick = () => request('test');
-$('storeConfig').onclick = () => request('configure');
-$('runSync').onclick = () => request('lambda');
-$('folderMode').onclick = () => {
-  remote.close();
-  folderSync();
-};

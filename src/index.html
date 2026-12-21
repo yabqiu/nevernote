@@ -912,65 +912,6 @@
     }
     #listSort:hover { background: var(--ui-hover, #e9edff); }
     #searchTags { top: calc(100% + 5px); bottom: auto; width: 100%; }
-    #remote {
-      width: min(510px, 95vw);
-      color: var(--ui-text, #242942);
-    }
-    #remote h2 {
-      margin: 0 0 16px;
-    }
-    #remote label {
-      display: block;
-      font-weight: 550;
-      font-size: 13px;
-    }
-    #remote input {
-      margin-top: 5px;
-      font-weight: 400;
-    }
-    #remote p,
-    #feedback {
-      color: var(--ui-muted, #586480);
-      font-size: 13px;
-      line-height: 1.5;
-    }
-    #remote fieldset {
-      border: none;
-      margin: 0;
-      padding: 0;
-      min-width: 0;
-    }
-    #remote .pair {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 12px;
-    }
-    #feedback {
-      display: block;
-      min-height: 24px;
-      margin: 10px 0;
-      overflow-wrap: anywhere;
-    }
-    #feedback.bad {
-      color: #aa3420;
-    }
-    #remote button {
-      font-size: 13px;
-    }
-    #remote button:disabled {
-      opacity: 0.5;
-    }
-    #remote header {
-      justify-content: flex-start;
-    }
-    #remote .primary {
-      margin-left: auto;
-    }
-    #remote #folderMode {
-      border: 0;
-      color: var(--ui-strong, #454eaf);
-      padding: 0;
-    }
     #markdownFile {
       width: 100%;
       margin-bottom: 12px;
@@ -1001,6 +942,36 @@
       font: 13px system-ui;
       color: var(--ui-muted, #697693);
     }
+    #vaultDialog { width:min(460px,92vw); }
+    #vaultDialog h2 {margin:0 0 14px}
+    #vaultDialog label { display:block; margin:12px 0; font-size:14px }
+    #vaultDialog input:not([type=checkbox]), #vaultDialog textarea {width:100%; margin-top:5px}
+    #vaultDialog textarea { font:14px monospace; user-select:text; resize:none }
+    #vaultDialog input[type=checkbox] { width:auto; margin:0 6px 0 0 }
+    #vaultDialog footer {display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
+    #vaultDialog output, #securityPanel output, #syncPanel output {display:block; font-size:13px; margin:10px 0; overflow-wrap:anywhere}
+    #vaultError {color:#b23742}
+    #preferences #s3Fields input {width:64%;margin:0; font-size:13px;padding:6px}
+    #s3Fields button {margin-top:8px}
+    #syncToast {
+      position:fixed; right:18px; bottom:44px; z-index:1000; pointer-events:none;
+      width:min(320px,80vw); padding:12px 16px; border-radius:10px; font-size:13px;
+      background:var(--ui-paper,white); color:var(--ui-text,#242942);
+      border:1px solid var(--ui-line,#dce2ef); box-shadow:0 5px 22px #13235319;
+    }
+    body:has(#syncPanel:not([hidden])):has(#preferences[open]) #syncToast {display:none}
+    #syncToast progress, #s3Progress, #restoreProgress {
+      display:block; width:100%; margin-top:8px; height:6px; accent-color:var(--ui-accent,#5055ca)
+    }
+    #s3Result[data-error],#syncToast[data-error] {color:#b23742}
+    #vaultDialog #vaultError[data-busy] {color:var(--ui-muted,#616e89)}
+    #preferences #s3Fields label {min-height:40px}
+    #preferences #s3Fields select {width:64%;min-width:0}
+    #s3Fields .s3Actions {display:flex;gap:6px;flex-wrap:wrap}
+    #s3Fields small {display:block;margin-top:6px;color:var(--ui-muted,#616e89)}
+    #s3Fields[aria-busy="true"] {opacity:.75}
+    #preferences:has(#syncPanel:not([hidden])) {height:min(600px,92vh)}
+    #preferences #s3Hint {margin-bottom:8px}
     #preferences {
       width: min(740px, 95vw);
       padding: 0;
@@ -1009,7 +980,7 @@
     #preferences[open] {
       display: grid;
       grid-template-columns: 192px minmax(0, 1fr);
-      height: min(372px, 92vh);
+      height: min(424px, 92vh);
     }
     #prefRail {
       padding: 24px 12px;
@@ -1621,7 +1592,7 @@
       color: var(--ui-accent);
       font-weight: 650;
     }
-    #defaultImportTags { width: 55%; }
+    #defaultImportTags { width: 55%; min-width: 0; margin: 0; }
     @media (max-width: 740px) {
       #preferences[open] { grid-template-columns: 155px minmax(0, 1fr); height: min(440px, 94vh); }
       #prefRail { padding-inline: 6px; }
@@ -1631,6 +1602,7 @@
     }
     #theme label:has(:focus-visible) { outline: 2px dashed var(--ui-accent); outline-offset: 3px; }
   </style>
+  <div id="syncToast" hidden role="status"><span id="syncLabel"></span><progress id="syncMeter" aria-label="Sync progress"></progress></div>
   <aside id="sidebar" hidden>
     <div id="searchBox">
     <input
@@ -1961,6 +1933,10 @@
           <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>
           Import Markdown
         </button>
+        <button id="securityTab" role="tab" aria-controls="securityPanel" aria-selected="false" tabindex="-1">
+          <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="10" width="16" height="12" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3m-5 4v4"/></svg>
+          Security
+        </button>
         <button id="syncTab" role="tab" aria-controls="syncPanel" aria-selected="false" tabindex="-1">
           <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10a8 8 0 0 1 14-3l2 2m0-5v5h-5M20 14a8 8 0 0 1-14 3l-2-2m0 5v-5h5"/></svg>
           Sync
@@ -2030,12 +2006,61 @@
             autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
         </label>
       </section>
+      <section id="securityPanel" role="tabpanel" aria-labelledby="securityTab" hidden>
+        <h3>Database encryption</h3>
+        <div id="plainDb">
+          <p>Protect notes, attachments and search indexes with SQLCipher. Existing backups and legacy files remain unchanged.</p>
+          <button class="primary" id="enableVault">Enable encryption…</button>
+        </div>
+        <div id="secureDb" hidden>
+          <p>Encrypted with SQLCipher. Keep the .nnkeys file beside the database. Use File → Back Up Database for a portable encrypted copy.</p>
+          <p>Enter your master password each time you open this database.</p>
+          <button id="changeVault">Change master password…</button>
+        </div>
+        <output id="securityResult" aria-live="polite"></output>
+      </section>
       <section id="syncPanel" role="tabpanel" aria-labelledby="syncTab" hidden>
         <h3 id="syncHeading">Sync</h3>
-        <p>Review your connection settings and start a manual sync.</p>
-        <div class="syncRow">
-          AWS Lambda or encrypted folder<button id="sync" class="primary">⇅ Sync…</button>
+        <div id="s3Fields">
+          <p id="s3Hint">Enable encryption in Security to sync, or restore an existing S3 vault into an empty database.</p>
+          <label>S3 Path<input id="s3Path" placeholder="s3://my-bucket/notes" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+          <label>Authentication<select id="s3Auth">
+            <option value="profile">AWS profile</option>
+            <option value="keys">Access keys</option>
+            <option value="vault">Saved keys · Encrypted file</option>
+          </select></label>
+          <label id="s3ProfileRow">AWS profile<input id="s3Profile" value="default"></label>
+          <div id="s3KeyRows" hidden>
+            <label>Access key ID<input id="s3Access" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+            <label>Secret access key<input id="s3Secret" type="password" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+            <button id="s3SaveKeys">Save encrypted keys</button>
+            <small id="s3KeyHint">Enable encryption to save keys locally.</small>
+          </div>
+          <button id="s3ForgetKeys" hidden>Forget saved keys</button>
+          <div id="syncSchedule" hidden>
+            <label>Auto sync<select id="syncInterval">
+              <option value="0">Off</option>
+              <option value="1">Every minute</option>
+              <option value="5">Every 5 minutes</option>
+              <option value="10">Every 10 minutes</option>
+              <option value="15">Every 15 minutes</option>
+              <option value="30">Every 30 minutes</option>
+              <option value="60">Every hour</option>
+            </select></label>
+            <small id="scheduleHint" hidden>Sync once to confirm this destination. Keep Nevernote open and unlocked.</small>
+          </div>
+          <div class="s3Actions">
+            <button id="s3Test" title="Write, read and remove a temporary object at this path">Test Connection</button>
+            <button id="restoreVault" class="primary">Restore from S3…</button>
+            <button class="primary" id="syncVault" hidden>Sync now</button>
+          </div>
+          <progress id="s3Progress" hidden aria-label="Sync progress"></progress>
+          <output id="s3Result" aria-live="polite"></output>
         </div>
+        <div id="legacySync">
+        <div class="syncRow">
+          Encrypted folder sync<button id="sync" class="primary">⇅ Sync…</button>
+        </div></div>
       </section>
       <footer>
         <output id="prefStatus" aria-live="polite">Changes save automatically.</output
@@ -2043,41 +2068,25 @@
       </footer>
     </div>
   </dialog>
-  <dialog id="remote" aria-labelledby="remoteTitle">
-    <fieldset id="remoteFields">
-      <header>
-        <h2 id="remoteTitle">AWS Lambda sync</h2>
-        <button id="dismiss" style="margin-left: auto" aria-label="Close">×</button>
-      </header>
-      <label
-        >Function name<input
-          id="functionName"
-          placeholder="nevernote-sync"
-          autocomplete="off"
-          spellcheck="false"
-      /></label>
-      <div class="pair">
-        <label>AWS Region<input id="region" placeholder="us-east-1" /></label
-        ><label>AWS CLI profile<input id="profile" placeholder="default" /></label>
+  <dialog id="vaultDialog" aria-labelledby="vaultTitle">
+    <form id="vaultForm" autocomplete="off">
+      <h2 id="vaultTitle"></h2>
+      <p id="restoreHint" hidden>Enter the master password for the S3 vault. If this database is encrypted or contains notes, Nevernote will restore into a separate database. To update this database, use Sync now.</p>
+      <label id="oldRow">Master password<input id="vaultOld" type="password"></label>
+      <label id="keyRow" hidden>Recovery key<input id="vaultKey" type="password"></label>
+      <button type="button" id="useRecovery">Use recovery key</button>
+      <div id="newRows">
+        <label>New master password (12+ characters)<input id="vaultNew" type="password"></label>
+        <label>Confirm password<input id="vaultRepeat" type="password"></label>
       </div>
-      <label
-        >Shared encryption key<input
-          id="shared"
-          type="password"
-          autocomplete="off"
-          placeholder="32 bytes, Base64 encoded"
-      /></label>
-      <button id="folderMode">Use encrypted folder sync instead</button>
-      <p>
-        Uses your local AWS CLI credentials. The key stays in macOS Keychain. Notes are encrypted in
-        transit and readable in S3. The newest edit wins, including deletions.
-      </p>
-      <output id="feedback" aria-live="polite"></output>
-      <header>
-        <button id="probe">Test connection</button><button id="storeConfig">Save settings</button
-        ><button class="primary" id="runSync">Sync now</button>
-      </header>
-    </fieldset>
+      <div id="saveKey">
+        <label>Recovery key · Save this separately. It is shown only once.<textarea id="generatedKey" readonly rows="2" spellcheck="false"></textarea></label>
+        <label><input id="savedKey" type="checkbox">I saved my recovery key outside Nevernote.</label>
+      </div>
+      <progress id="restoreProgress" hidden aria-label="Restore progress"></progress>
+      <output id="vaultError" role="alert"></output>
+      <footer><button type="button" id="vaultCancel">Cancel</button><button class="primary" id="vaultSubmit">Unlock</button></footer>
+    </form>
   </dialog>
   <dialog id="modal">
     <h2 id="label"></h2>

@@ -14,8 +14,8 @@ cat > "$dest/Info.plist" <<'PLIST'
 <key>CFBundleIconFile</key><string>Nevernote.icns</string>
 <key>CFBundleName</key><string>Nevernote</string>
 <key>CFBundleIdentifier</key><string>local.nevernote.desktop</string>
-<key>CFBundleVersion</key><string>2</string>
-<key>CFBundleShortVersionString</key><string>0.1.0</string>
+<key>CFBundleVersion</key><string>5</string>
+<key>CFBundleShortVersionString</key><string>0.0.5</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>

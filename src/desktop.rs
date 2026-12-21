@@ -1,5 +1,10 @@
+use crate::workspaces::Catalog;
 use serde_json::{Value, json};
-use std::{collections::HashMap, path::PathBuf};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 use tao::{
     event::{Event, WindowEvent},
     event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy, EventLoopWindowTarget},
@@ -7,6 +12,9 @@ use tao::{
 };
 
 enum Message {
+    AutoSync,
+    SyncProgress(Value),
+    S3Done(bool, Value, Result<crate::s3::Outcome, String>),
     Database(DatabaseAction),
     Request(WindowId, Value),
     Reply(WindowId, Value),
@@ -93,25 +101,84 @@ impl View {
     }
 }
 
+// Only schedule a location already confirmed by a successful manual sync.
+// Never upload to an incomplete draft or read a password from the UI.
+fn auto_plan(settings: &Value, last: &Value) -> Option<(Duration, Value)> {
+    let minutes = settings["interval"].as_str()?.parse::<u64>().ok()?;
+    if !(1..=1440).contains(&minutes)
+        || !matches!(settings["auth"].as_str(), Some("vault" | "profile"))
+    {
+        return None;
+    }
+    let cfg = crate::s3::config(settings).ok()?;
+    if ["bucket", "folder", "auth", "profile"]
+        .iter()
+        .any(|k| cfg[*k] != last[*k])
+    {
+        return None;
+    }
+    let mut request = settings.clone();
+    request["op"] = json!("s3Sync");
+    Some((Duration::from_secs(minutes * 60), request))
+}
+
 pub fn run(default_path: PathBuf) {
-    let mut path = default_path.clone();
+    let catalog = Catalog::read(&default_path).ok();
+    let mut path = catalog
+        .as_ref()
+        .and_then(Catalog::last)
+        .unwrap_or_else(|| default_path.clone());
+    let title = catalog
+        .as_ref()
+        .map(|c| c.title(&path))
+        .unwrap_or_else(|| "Nevernote".into());
     let mut syncing = 0usize;
+    let mut reschedule = false;
+    let mut timer: Option<(Instant, Duration, Value)> = None;
+    let mut progress: Option<Value> = None;
     let mut new_note_on_load = None;
     let events = EventLoopBuilder::<Message>::with_user_event().build();
     let proxy = events.create_proxy();
-    let main = View::create(&events, proxy.clone(), None, "Nevernote").unwrap();
+    let main = View::create(&events, proxy.clone(), None, &title).unwrap();
     let mut views = HashMap::from([(main.window.id(), main)]);
     let mut import_files = HashMap::new();
     let mut store = super::storage::Store::default();
     #[cfg(target_os = "macos")]
     let _menu_target = install_menu(proxy.clone());
     events.run(move |event, target, flow| {
-        *flow = ControlFlow::Wait;
+        if reschedule {
+            reschedule=false;
+            timer=store.1.as_ref().and_then(|vault|{
+                let last=&vault.ring["s3"];
+                let settings=Catalog::read(&default_path).ok()?.state(&path,last);
+                let (interval,msg)=auto_plan(&settings["config"],last)?;
+                Some((Instant::now()+interval,interval,msg))
+            });
+            for view in views.values(){
+                view.receive(&json!({"op":"s3Schedule","data":{"active":timer.is_some()}}));
+            }
+        }
+        *flow = if let Some((due,interval,_))=timer.as_mut(){
+            if Instant::now()>=*due{
+                *due=Instant::now()+*interval;
+                if syncing==0{let _=proxy.send_event(Message::AutoSync);}
+            }
+            ControlFlow::WaitUntil(*due)
+        }else{ControlFlow::Wait};
+        let event=match event{
+            Event::UserEvent(Message::AutoSync)=>{
+                let Some((_,_,msg))=&timer else{return};
+                let Some(id)=views.keys().next() else{return};
+                if syncing!=0||store.1.is_none(){return}
+                Event::UserEvent(Message::Request(*id,msg.clone()))
+            }
+            other=>other
+        };
         let (id, reply, changes) = match event {
             #[cfg(target_os = "macos")]
             Event::NewEvents(tao::event::StartCause::Init) => return set_dock_icon(),
             Event::UserEvent(Message::Database(action)) => {
-                let Some(file) = database_path(action, &default_path) else { return };
+                let Some(file) = database_path(action, &default_path,store.1.is_some()) else { return };
                 if matches!(action, DatabaseAction::Backup) {
                     match store.backup(&file) {
                         Ok(()) => database_alert("Backup saved", &file.display().to_string(), false),
@@ -127,19 +194,35 @@ pub fn run(default_path: PathBuf) {
                     database_alert("Database already open", &file.display().to_string(), false);
                     return;
                 }
-                let next = match super::storage::Store::open_existing(&file) {
+                let opened = (|| -> crate::vault::Result<_> {
+                    let file = crate::vault::unpack(&file)?;
+                    let next = if crate::vault::encrypted(&file)? {
+                        if !crate::vault::ring_file(&file).is_file() {
+                            return Err("Missing matching .nnkeys file".into());
+                        }
+                        super::storage::Store::default()
+                    } else {
+                        super::storage::Store::open_existing(&file)?
+                    };
+                    Ok((file, next))
+                })();
+                let (file, next) = match opened {
                     Ok(db) => db,
                     Err(e) => {
                         database_alert("Cannot open database", &e.to_string(), false);
                         return;
                     }
                 };
-                if !database_alert("Switch databases?", &format!("{}\n\nCurrent note windows will close. Finish any open dialogs first. Edits will be saved directly to this file. Nevernote returns to the default database on restart.",file.display()), true) {return;}
-                let title = if file == default_path { "Nevernote".to_owned() } else {format!("Nevernote — {}",file.display())};
+                if !database_alert("Switch databases?", &format!("{}\n\nCurrent note windows will close. Finish any open dialogs first. Edits will be saved directly to this file. External files must be reopened manually after restarting.",file.display()), true) {return;}
+                let title = Catalog::read(&default_path).map(|catalog|catalog.title(&file)).unwrap_or_else(|_|"Nevernote".to_owned());
                 match View::create(target,proxy.clone(),None,&title) {
                     Ok(main) => {
                         views = HashMap::from([(main.window.id(),main)]);
                         import_files.clear();
+                        if let Ok(mut catalog)=Catalog::read(&default_path){
+                            if let Err(e)=catalog.activate(&file){database_alert("Cannot remember database",&e.to_string(),false);}
+                        }
+                        timer=None;
                         path = file;
                         store = next;
                     }
@@ -210,10 +293,218 @@ pub fn run(default_path: PathBuf) {
                 }
                 return;
             }
+            Event::UserEvent(Message::SyncProgress(update))=>{
+                for view in views.values(){view.receive(&update)}
+                progress=Some(update);
+                return;
+            }
+            Event::UserEvent(Message::S3Done(separate, cfg, result)) => {
+                reschedule=true;
+                progress=None;
+                syncing -= 1;
+                let reply = match result.and_then(|out| {
+                    let downloaded=out.changes.as_object().unwrap().len()-out.conflicts;
+                    if separate {
+                        let restore = || -> crate::vault::Result<_> {
+                            let (file, next) = store.restore_separately(&default_path, cfg, out)?;
+                            let mut catalog = Catalog::read(&default_path)?;
+                            let main = View::create(target, proxy.clone(), None, &catalog.title(&file))?;
+                            catalog.activate(&file)?;
+                            Ok((file,next,main))
+                        };
+                        let (file,next,main) = restore().map_err(|e| e.to_string())?;
+                        views = HashMap::from([(main.window.id(),main)]);
+                        import_files.clear();
+                        store = next;
+                        path = file;
+                        timer = None;
+                        return Ok((0,downloaded,0,json!({})));
+                    }
+                    let uploaded = out.uploaded;
+                    let conflicts=out.conflicts;
+
+                    store
+                        .finish_sync(&path, cfg, out)
+                        .map(|updates| (uploaded, downloaded, conflicts, updates))
+                        .map_err(|e| e.to_string())
+                }) {
+                    Ok((uploaded, downloaded, conflicts, updates)) => {
+                        let count = updates.as_object().unwrap().len();
+                        if count > 0 {
+                            let script = format!("window.noteChanges?.({updates})");
+                            views.retain(|_, view| {
+                                if view
+                                    .note
+                                    .as_ref()
+                                    .is_some_and(|key| updates[key]["deleted"] == true)
+                                {
+                                    return false;
+                                }
+                                let _ = view.web.evaluate_script(&script);
+                                true
+                            });
+                        }
+                        json!({"op":"s3Done","security":store.status(),"data":{"uploaded":uploaded,"downloaded":downloaded,"conflicts":conflicts}})
+                    }
+                    Err(error) => json!({"op":"s3Done","security":store.status(),"error":error}),
+                };
+                for view in views.values() {
+                    view.receive(&reply)
+                }
+                return;
+            }
             Event::UserEvent(Message::Request(id, mut msg)) => {
                 if !views.contains_key(&id) { return; }
                 let operation = msg["op"].clone();
                 let op = operation.as_str().unwrap_or_default();
+
+                if op.starts_with("s3") {
+                    let prepare = (|| -> crate::vault::Result<bool> {
+                        let mut catalog = Catalog::read(&default_path)?;
+                        if op == "s3Refresh" {
+                            views[&id].receive(&json!({"op":"s3Schedule","data":{"active":timer.is_some()}}));
+                            views[&id].receive(
+                                &json!({"op":"s3State","data":catalog.state(&path,&store.status()["config"])}),
+                            );
+                            return Ok(true);
+                        }
+                        if op == "s3Draft" {
+                            catalog.draft(&path, &msg)?;
+                            reschedule=true;
+                            return Ok(true);
+                        }
+                        Ok(false)
+                    })();
+                    match prepare {
+                        Ok(true) => return,
+                        Err(e) => {
+                            views[&id].receive(&json!({"op":match op{"s3Restore"|"s3Sync"=>"s3Done","s3Refresh"=>"s3State",_=>op},"error":e.to_string()}));
+                            return;
+                        }
+                        _ => {}
+                    }
+                }
+                if op == "load" {
+                    if views[&id].note.is_none(){reschedule=true}
+                    if let Some(update)=&progress{views[&id].receive(update)}
+                    let unlock = store.check_unlocked(&path);
+                    match Catalog::read(&default_path) {
+                        Ok(catalog) => views[&id].receive(
+                            &json!({"op":"s3State","data":catalog.state(&path,&store.status()["config"])}),
+                        ),
+                        Err(e) => views[&id].receive(&json!({"op":"s3State","error":e.to_string()})),
+                    }
+                    if let Err(e) = unlock {
+                        views[&id].receive(&json!({"op":"vaultLocked","error":e.to_string()}));
+                        return;
+                    }
+                    views[&id].receive(&json!({"op":"vaultStatus","security":store.status()}));
+                }
+                if op.starts_with("vault") {
+                    let result = if syncing > 0 {
+                        Err("Wait for sync to finish.".into())
+                    } else {
+                        store.secure(&path, &msg)
+                    };
+                    let reply = match result {
+                        Ok(data) => {
+                            for (other, view) in &views {
+                                if *other != id {
+                                    view.receive(&json!({"op":"vaultStatus","security":store.status()}))
+                                }
+                            }
+                            json!({"op":op,"data":data,"security":store.status()})
+                        }
+                        Err(e) => json!({"op":op,"error":e.to_string(),"security":store.status()}),
+                    };
+                    views[&id].receive(&reply);
+                    return;
+                }
+                if matches!(op, "s3SaveKeys" | "s3ForgetKeys") {
+                    let result = (|| -> crate::vault::Result<()> {
+                        crate::s3::settings(&msg, store.1.as_ref())?;
+                        msg["auth"] = json!(if op == "s3SaveKeys" { "vault" } else { "keys" });
+                        Catalog::read(&default_path)?.draft(&path, &msg)?;
+                        reschedule=true;
+                        Ok(())
+                    })();
+                    views[&id].receive(&json!({"op":op,"error":result.err().map(|e|e.to_string())}));
+                    return;
+                }
+                if op == "s3Test" {
+                    let vault = store.1.clone();
+                    let proxy = proxy.clone();
+                    std::thread::spawn(move || {
+                        let reply = match crate::s3::settings(&msg, vault.as_ref()) {
+                            Ok(data) => json!({"op":msg["op"],"data":data}),
+                            Err(e) => json!({"op":msg["op"],"error":e.to_string()}),
+                        };
+                        let _ = proxy.send_event(Message::Reply(id, reply));
+                    });
+                    return;
+                }
+                if matches!(op, "s3Sync" | "s3Restore") {
+                    let start = (|| -> crate::vault::Result<_> {
+                        if syncing > 0 {
+                            return Err("Sync already in progress".into());
+                        }
+                        let mut cfg = crate::s3::config(&msg)?;
+                        let restoring = op == "s3Restore";
+                        let separate = restoring && store.requires_separate_restore()?;
+                        if separate && !database_alert("Restore to a new database?", &format!("After download, all note windows will close and the restored database will open. Your current file will be preserved at:\n\n{}",path.display()), true) {
+                            return Err("Restore cancelled.".into());
+                        }
+                        if !restoring && store.1.is_none() {
+                            return Err("Enable encryption before syncing.".into());
+                        }
+                        let preparing=json!({"op":"s3Progress","data":{"stage":"Preparing notes","done":0,"total":0}});
+                        for view in views.values(){view.receive(&preparing)}
+                        let local = if restoring { crate::s3::Snapshot::default() } else { store.snapshot()? };
+                        if cfg["auth"] == "keys" && !restoring {
+                            let mut save = msg.clone();
+                            for k in ["password", "recovery", "newPassword"] {
+                                save[k] = Value::Null;
+                            }
+                            save["op"] = json!("s3SaveKeys");
+                            crate::s3::settings(&save, store.1.as_ref())?;
+                            save["auth"] = json!("vault");
+                            Catalog::read(&default_path)?.draft(&path, &save)?;
+                            cfg["auth"] = json!("vault");
+                            msg["accessKey"] = Value::Null;
+                            msg["secretKey"] = Value::Null;
+                            views[&id].receive(&json!({"op":"s3Remembered"}));
+                        }
+                        Ok((cfg, local, separate))
+                    })();
+                    match start {
+                        Err(e) => {
+                            let reply=json!({"op":"s3Done","error":e.to_string()});
+                            if syncing==0{for view in views.values(){view.receive(&reply)}}else{views[&id].receive(&reply)}
+                        }
+                        Ok((cfg, local, separate)) => {
+                            syncing += 1;
+                            let proxy = proxy.clone();
+                            let v = store.1.clone();
+                            std::thread::spawn(move || {
+                                let report=|stage:&str,done:usize,total:usize|{
+                                    let step=(total/100).max(1);
+                                    if done%step==0||done==total{
+                                        let _=proxy.send_event(Message::SyncProgress(json!({"op":"s3Progress","data":{"stage":stage,"done":done,"total":total}})));
+                                    }
+                                };
+                                let result=crate::s3::run(cfg.clone(),local,v,&msg,&report).map_err(|e|e.to_string());
+                                let _ = proxy.send_event(Message::S3Done(separate, cfg, result));
+                            });
+                        }
+                    }
+                    return;
+                }
+                if op == "sync"
+                    && (store.1.is_some() || crate::vault::encrypted(&path).unwrap_or(true) || syncing > 0)
+                {
+                    views[&id].receive(&json!({"op":op,"error":"Legacy sync unavailable."}));
+                    return;
+                }
                 if op == "saveAttachment" {
                     if let Err(e) = save_attachment(&msg) {
                         database_alert("Cannot save attachment", &e.to_string(), false);
@@ -293,19 +584,6 @@ pub fn run(default_path: PathBuf) {
                     "preferences" | "setPreferences" => {
                         preferences(&msg, &default_path.with_file_name("settings.json")).map_err(Into::into)
                     }
-                    "settings" | "test" | "configure" | "lambda" => {
-                        if op == "lambda" { syncing += 1; }
-                        let path = if op == "lambda" { path.clone() } else { default_path.clone() };
-                        let proxy = proxy.clone();
-                        std::thread::spawn(move || {
-                            let reply = match super::lambda::handle(&msg, &path) {
-                                Ok(data) => json!({"op":msg["op"],"data":data}),
-                                Err(error) => json!({"op":msg["op"],"error":error.to_string()}),
-                            };
-                            let _ = proxy.send_event(Message::Reply(id, reply));
-                        });
-                        return;
-                    }
                     "load" | "sync" | "save" | "search" => store.handle(&msg, &path),
                     _ => return,
                 };
@@ -323,7 +601,6 @@ pub fn run(default_path: PathBuf) {
                 }
             }
             Event::UserEvent(Message::Reply(id, reply)) => {
-                if reply["op"] == "lambda" { syncing -= 1; }
                 if !views.contains_key(&id) {return;}
                 (id, reply, Value::Null)
             },
@@ -349,7 +626,7 @@ pub fn run(default_path: PathBuf) {
         }
         let updates = match reply["op"].as_str() {
             Some("save") => &changes,
-            Some("lambda" | "sync") => &reply["data"],
+            Some("sync") => &reply["data"],
             _ => return,
         };
         if !updates.is_object() {
@@ -572,11 +849,16 @@ fn backup_filename_uses_local_calendar_date() {
 }
 
 #[allow(deprecated)]
-fn database_path(action: DatabaseAction, default: &std::path::Path) -> Option<PathBuf> {
+fn database_path(
+    action: DatabaseAction,
+    default: &std::path::Path,
+    protected: bool,
+) -> Option<PathBuf> {
     use objc2_app_kit::{NSModalResponseOK, NSOpenPanel, NSSavePanel};
     use objc2_foundation::{MainThreadMarker, NSArray, NSString};
     let mtm = MainThreadMarker::new()?;
-    let types = NSArray::from_retained_slice(&["db", "sqlite", "sqlite3"].map(NSString::from_str));
+    let types =
+        NSArray::from_retained_slice(&["db", "sqlite", "sqlite3", "nnbak"].map(NSString::from_str));
     let url = match action {
         DatabaseAction::Default => return Some(default.to_owned()),
         DatabaseAction::Open => {
@@ -594,11 +876,18 @@ fn database_path(action: DatabaseAction, default: &std::path::Path) -> Option<Pa
             let panel = NSSavePanel::savePanel(mtm);
             use objc2_foundation::{NSDate, NSTimeZone};
             let name = backup_filename(&NSDate::date(), &NSTimeZone::localTimeZone());
+            let name = if protected {
+                name.replace(".db", ".nnbak")
+            } else {
+                name
+            };
             panel.setNameFieldStringValue(&NSString::from_str(&name));
             panel.setAllowedFileTypes(Some(&types));
-            panel.setMessage(Some(&NSString::from_str(
-                "Save an unencrypted copy of all notes and attachments. Choose a new file name.",
-            )));
+            panel.setMessage(Some(&NSString::from_str(if protected {
+                "Save an encrypted backup with its keyring."
+            } else {
+                "Save an unencrypted copy of all notes and attachments. Choose a new file name."
+            })));
             if panel.runModal() != NSModalResponseOK {
                 return None;
             }
@@ -652,4 +941,23 @@ fn save_attachment(msg: &Value) -> Result<(), Box<dyn std::error::Error>> {
     tmp.write_all(&bytes)?;
     tmp.persist_noclobber(path)?;
     Ok(())
+}
+
+#[test]
+fn automatic_sync_settings() {
+    let mut settings = json!({"interval":"5","auth":"profile","profile":"default","region":"us-east-1","s3Path":"s3://my-bucket/notes"});
+    let last = crate::s3::config(&settings).unwrap();
+    let (delay, request) = auto_plan(&settings, &last).unwrap();
+    assert_eq!(delay.as_secs(), 300);
+    assert_eq!(request["op"], "s3Sync");
+    assert!(auto_plan(&settings, &Value::Null).is_none());
+    for off in ["0", "invalid", "999999"] {
+        settings["interval"] = json!(off);
+        assert!(auto_plan(&settings, &last).is_none());
+    }
+    settings["interval"] = json!("1");
+    settings["s3Path"] = json!("s3://my-bucket/other");
+    assert!(auto_plan(&settings, &last).is_none());
+    settings["auth"] = json!("vault");
+    assert!(auto_plan(&settings, &crate::s3::config(&settings).unwrap()).is_some());
 }

@@ -1,3 +1,4 @@
+use crate::vault::{self, Vault};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use regex::Regex;
 use rusqlite::{Connection, params};
@@ -52,10 +53,10 @@ fn connect(path: &Path) -> Result<Connection> {
 
 // Positions refer to UTF-8 bytes in the compact JSON. Never interpret user-supplied
 // text as a blob identifier. Only references created during extraction are restored.
-fn put(db: &Connection, id: &str, n: &Value) -> Result<()> {
-    let modified = n["time"].as_i64().ok_or("Invalid note timestamp")?;
-    let deleted = n["deleted"] == true;
-    let field = |name: &str| n[name].as_str().unwrap_or("").to_lowercase();
+pub fn compact(
+    n: &Value,
+    mut on_file: impl FnMut(&str, &[u8]) -> Result<()>,
+) -> Result<(String, Vec<(usize, String)>)> {
     let source = n.to_string();
     let mut payload = String::new();
     let mut refs = vec![];
@@ -66,15 +67,25 @@ fn put(db: &Connection, id: &str, n: &Value) -> Result<()> {
             continue;
         };
         let hash = format!("{:x}", Sha256::digest(&bytes));
-        db.execute(
-            "INSERT OR IGNORE INTO attachments VALUES(?,?)",
-            params![hash, bytes],
-        )?;
+        on_file(&hash, &bytes)?;
         payload.push_str(&source[last..part.start()]);
         refs.push((payload.len(), hash));
         last = part.end();
     }
     payload.push_str(&source[last..]);
+    Ok((payload, refs))
+}
+fn put(db: &Connection, id: &str, n: &Value) -> Result<()> {
+    let modified = n["time"].as_i64().ok_or("Invalid note timestamp")?;
+    let deleted = n["deleted"] == true;
+    let field = |name: &str| n[name].as_str().unwrap_or("").to_lowercase();
+    let (payload, refs) = compact(n, |hash, bytes| {
+        db.execute(
+            "INSERT OR IGNORE INTO attachments VALUES(?,?)",
+            params![hash, bytes],
+        )?;
+        Ok(())
+    })?;
     let row:i64=db.query_row("INSERT INTO notes(id,payload,modified) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload,modified=excluded.modified RETURNING rowid",params![id,payload,modified],|r|r.get(0))?;
     db.execute("DELETE FROM note_files WHERE note=?", [id])?;
     for (position, hash) in refs {
@@ -166,11 +177,14 @@ fn search(db: &Connection, request: &Value) -> Result<Value> {
     Ok(json!({"matches":ids,"query":query}))
 }
 #[derive(Default)]
-pub struct Store(Option<Connection>);
+pub struct Store(Option<Connection>, pub Option<Vault>);
 
 impl Store {
     pub fn handle(&mut self, v: &Value, path: &Path) -> Result<Value> {
         if self.0.is_none() {
+            if vault::encrypted(path)? || vault::ring_file(path).try_exists()? {
+                return Err("Unlock the encrypted database first.".into());
+            }
             self.0 = Some(connect(path)?);
         }
         let db = self.0.as_mut().unwrap();
@@ -184,16 +198,6 @@ impl Store {
                 }
                 Value::Null
             }
-            Some("pull") => {
-                let mut local = load(&tx)?;
-                for (id, n) in v["notes"].as_object().ok_or("Missing changes")? {
-                    if n["time"].as_u64() > local[id]["time"].as_u64() {
-                        put(&tx, id, n)?;
-                        local[id] = n.clone();
-                    }
-                }
-                local
-            }
             Some("sync") => {
                 let local = load(&tx)?;
                 let merged = super::sync(v, local.clone())?;
@@ -206,7 +210,7 @@ impl Store {
             }
             _ => return Err("Unknown operation".into()),
         };
-        if matches!(v["op"].as_str(), Some("save" | "sync" | "pull")) {
+        if matches!(v["op"].as_str(), Some("save" | "sync")) {
             tx.execute("DELETE FROM attachments WHERE NOT EXISTS(SELECT 1 FROM note_files WHERE note_files.hash=attachments.hash)",[])?;
         }
         tx.commit()?;
@@ -290,8 +294,16 @@ mod tests {
 
 impl Store {
     pub fn open_existing(path: &Path) -> Result<Self> {
+        if vault::ring_file(path).try_exists()? {
+            return Err(
+                "Unexpected keyring beside a plaintext database. Check your backup.".into(),
+            );
+        }
         use rusqlite::OpenFlags;
         let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        Self::validate(db, None)
+    }
+    fn validate(db: Connection, vault: Option<Vault>) -> Result<Self> {
         db.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON;")?;
         let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         if version != 1
@@ -314,7 +326,7 @@ impl Store {
         }) {
             return Err("Invalid note data".into());
         }
-        Ok(Self(Some(db)))
+        Ok(Self(Some(db), vault))
     }
 
     pub fn backup(&self, destination: &Path) -> Result<()> {
@@ -323,10 +335,21 @@ impl Store {
             return Err("Choose a new file name. Existing databases cannot be overwritten.".into());
         }
         let file = tempfile::NamedTempFile::new_in(destination.parent().ok_or("Missing folder")?)?;
-        db.execute(
-            "VACUUM INTO ?1",
-            [file.path().to_str().ok_or("Invalid path")?],
-        )?;
+        if let Some(v) = &self.1 {
+            let lock =
+                rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)?;
+            vault::pack(
+                Path::new(db.path().ok_or("Database path missing")?),
+                file.as_file(),
+                &v.ring,
+            )?;
+            lock.commit()?;
+        } else {
+            db.execute(
+                "VACUUM INTO ?1",
+                [file.path().to_str().ok_or("Invalid path")?],
+            )?;
+        }
         file.as_file().sync_all()?;
         file.persist_noclobber(destination)?;
         Ok(())
@@ -365,4 +388,327 @@ fn backup_and_open_independent_database() -> Result<()> {
     assert!(Store::open_existing(&invalid).is_err());
     assert_eq!(fs::read(&invalid)?, b"unrelated");
     Ok(())
+}
+
+impl Store {
+    pub fn unlocked(path: &Path, v: Vault) -> Result<Self> {
+        let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        // Pass binary key material via the SQLCipher API, never SQL strings or arguments.
+        let rc = unsafe { rusqlite::ffi::sqlite3_key(db.handle(), v.db_key.as_ptr().cast(), 32) };
+        if rc != 0 {
+            return Err("Cannot key SQLCipher".into());
+        }
+        db.execute_batch("PRAGMA temp_store=MEMORY; PRAGMA cipher_memory_security=ON;")?;
+        db.query_row("PRAGMA cipher_version", [], |r| r.get::<_, String>(0))?;
+        let mode = db.query_row("PRAGMA journal_mode=DELETE", [], |r| r.get::<_, String>(0))?;
+        if mode != "delete" {
+            return Err("Cannot enable safe database backups".into());
+        }
+        Self::validate(db, Some(v))
+    }
+    pub fn encrypt(&mut self, path: &Path, v: Vault) -> Result<std::path::PathBuf> {
+        use std::os::unix::fs::MetadataExt;
+        if self.1.is_some()
+            || vault::encrypted(path)?
+            || vault::ring_file(path).try_exists()?
+            || path.is_symlink()
+            || fs::metadata(path)?.nlink() != 1
+        {
+            return Err(
+                "Expected a standalone plaintext database without an existing .nnkeys file.".into(),
+            );
+        }
+        let db = self
+            .0
+            .as_mut()
+            .ok_or("Open the database before encrypting")?;
+        let dir = path.parent().ok_or("Invalid path")?;
+        let tmp = tempfile::NamedTempFile::new_in(dir)?;
+        let temp_path = tmp.path().to_str().ok_or("Invalid path")?;
+        db.execute_batch("PRAGMA temp_store=MEMORY; PRAGMA journal_mode=DELETE;")?;
+        // Copy into a keyed database and build its FTS tables before replacing anything.
+        db.execute(
+            "ATTACH DATABASE ?1 AS secured KEY ?2",
+            params![temp_path, v.db_key.as_slice()],
+        )?;
+        let export = (|| -> Result<()> {
+            db.execute_batch("SELECT sqlcipher_export('secured'); PRAGMA secured.user_version=1;")?;
+            Ok(())
+        })();
+        db.execute_batch("DETACH DATABASE secured")?;
+        export?;
+        if !vault::encrypted(tmp.path())? {
+            return Err("Encryption verification failed".into());
+        }
+        let checked = Self::unlocked(tmp.path(), v.clone())?;
+        let lock = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let dest = checked.0.as_ref().unwrap();
+        if load(&lock)? != load(dest)? {
+            return Err("The database changed during encryption. Try again.".into());
+        }
+        dest.execute_batch("INSERT INTO notes_fts(notes_fts) VALUES('integrity-check');")?;
+        let backup = dir.join(format!(
+            "Nevernote-encrypted-{}.nnbak",
+            crate::vault::random::<8>()
+                .map(|b| format!("{b:02x}"))
+                .join("")
+        ));
+        checked.backup(&backup)?;
+        drop(checked);
+        tmp.as_file().sync_all()?;
+        v.persist(path)?;
+        if let Err(e) = tmp.persist(path) {
+            fs::remove_file(vault::ring_file(path))?;
+            return Err(e.into());
+        }
+        drop(lock);
+        self.0 = None;
+        *self = Self::unlocked(path, v)?;
+        Ok(backup)
+    }
+}
+#[test]
+fn encrypted_roundtrip() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("test.db");
+    let mut store = Store::default();
+    let original = json!({"a":{"time":1,"title":"private title","html":"<img src=\"data:image/png;base64,YWJj\">","text":"中文搜索","tags":"abc"}});
+    store.handle(&json!({"op":"save","notes":original}), &path)?;
+    let recovery = vault::recovery();
+    let v = Vault::create("long test password", &recovery)?;
+    let backup = store.encrypt(&path, v)?;
+    assert!(Vault::read(&path, "wrong", "").is_err());
+    assert_eq!(
+        store.handle(&json!({"op":"search","query":"private"}), &path)?["matches"],
+        json!(["a"])
+    );
+    store.handle(
+        &json!({"op":"save","notes":{"a":{"title":"changed","time":2}}}),
+        &path,
+    )?;
+    drop(store);
+    // Legacy opt-in must never bypass the password prompt on a new session.
+    let mut ring: Value = serde_json::from_slice(&fs::read(vault::ring_file(&path))?)?;
+    ring["remember"] = json!(true);
+    crate::write(&vault::ring_file(&path), &serde_json::to_vec(&ring)?)?;
+    assert!(Vault::read(&path, "", "").is_err());
+    let mut reopened = Store::default();
+    assert!(reopened.check_unlocked(&path).is_err());
+    assert!(reopened.handle(&json!({"op":"load"}), &path).is_err());
+    reopened.secure(
+        &path,
+        &json!({"op":"vaultUnlock","password":"long test password"}),
+    )?;
+    reopened.check_unlocked(&path)?;
+    assert_eq!(
+        reopened.handle(&json!({"op":"load"}), &path)?["a"]["title"],
+        "changed"
+    );
+    drop(reopened);
+    assert!(Store::default().check_unlocked(&path).is_err());
+    for f in [&path, &backup] {
+        assert!(!String::from_utf8_lossy(&fs::read(f)?).contains("private title"));
+    }
+    let restored = vault::unpack(&backup)?;
+    let mut recovered = Vault::read(&restored, "", &recovery)?;
+    recovered.reset("updated passphrase")?;
+    recovered.persist(&restored)?;
+    assert!(Vault::read(&restored, "long test password", "").is_err());
+    let mut other = Store::unlocked(&restored, Vault::read(&restored, "updated passphrase", "")?)?;
+    assert_eq!(other.handle(&json!({"op":"load"}), &restored)?, original);
+    Ok(())
+}
+
+impl Store {
+    pub fn restore_separately(
+        &self,
+        default_path: &Path,
+        mut cfg: Value,
+        out: crate::s3::Outcome,
+    ) -> Result<(std::path::PathBuf, Self)> {
+        let root = default_path.with_file_name("workspaces");
+        std::fs::create_dir_all(&root)?;
+        let id = crate::vault::random::<32>()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>();
+        let dir = root.join(id);
+        std::fs::create_dir(&dir)?;
+        let file = dir.join("nevernote.db");
+        let mut next = Self::default();
+        next.handle(&json!({"op":"load"}), &file)?;
+        if cfg["auth"] == "vault"
+            && self.1.as_ref().map(|v| &v.ring["header"]["id"])
+                != Some(&out.vault.ring["header"]["id"])
+        {
+            cfg["auth"] = json!("keys");
+        }
+        next.finish_sync(&file, cfg, out)?;
+
+        Ok((file, next))
+    }
+
+    pub fn requires_separate_restore(&self) -> Result<bool> {
+        let db = self.0.as_ref().ok_or("Database locked")?;
+        Ok(self.1.is_some()
+            || db.query_row("SELECT EXISTS(SELECT 1 FROM notes)", [], |r| {
+                r.get::<_, bool>(0)
+            })?)
+    }
+
+    pub fn snapshot(&mut self) -> Result<crate::s3::Snapshot> {
+        let tx = self.0.as_mut().ok_or("Database locked")?.transaction()?;
+        let mut notes = std::collections::BTreeMap::new();
+        let mut files = std::collections::BTreeMap::new();
+        {
+            let mut stmt = tx.prepare("SELECT id,modified,payload FROM notes")?;
+            let mut refs = tx.prepare(
+                "SELECT position,hash FROM note_files WHERE note=? ORDER BY position DESC",
+            )?;
+            let mut rows = stmt.query([])?;
+            while let Some(row) = rows.next()? {
+                let id: String = row.get(0)?;
+                let parts = refs
+                    .query_map([&id], |r| {
+                        Ok((r.get::<_, usize>(0)?, r.get::<_, String>(1)?))
+                    })?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                notes.insert(id,json!({"time":row.get::<_,i64>(1)?,"payload":row.get::<_,String>(2)?,"refs":parts}));
+            }
+            let mut stmt = tx.prepare("SELECT hash,bytes FROM attachments")?;
+            let mut rows = stmt.query([])?;
+            while let Some(row) = rows.next()? {
+                files.insert(row.get(0)?, row.get(1)?);
+            }
+        }
+        let mut base = std::collections::BTreeMap::new();
+        if tx.table_exists(None, "s3_base")? {
+            let mut stmt = tx.prepare("SELECT id,digest FROM s3_base")?;
+            for row in stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))? {
+                let (id, digest) = row?;
+                base.insert(id, digest);
+            }
+        }
+        tx.commit()?;
+        Ok(crate::s3::Snapshot { notes, files, base })
+    }
+}
+
+impl Store {
+    pub fn status(&self) -> Value {
+        match &self.1 {
+            Some(v) => json!({"encrypted":true,"config":v.ring["s3"]}),
+            None => json!({"encrypted":false}),
+        }
+    }
+    pub fn check_unlocked(&self, path: &Path) -> Result<()> {
+        if self.0.is_none() && vault::ring_file(path).try_exists()? && !vault::encrypted(path)? {
+            return Err(
+                "Database missing or migration incomplete. Open an encrypted backup from File."
+                    .into(),
+            );
+        }
+        if self.0.is_none() && vault::encrypted(path)? {
+            return Err("Enter your master password.".into());
+        }
+        Ok(())
+    }
+    pub fn secure(&mut self, path: &Path, msg: &Value) -> Result<Value> {
+        let get = |field: &str| msg[field].as_str().unwrap_or("");
+        let pw = get("password");
+        let recovery = get("recovery");
+        match get("op") {
+            "vaultPrepare" => return Ok(json!({"recovery":vault::recovery()})),
+            "vaultEnable" => {
+                let backup = self.encrypt(path, Vault::create(pw, recovery)?)?;
+                return Ok(json!({"backup":backup.to_string_lossy()}));
+            }
+            "vaultUnlock" | "vaultPassword" => {
+                if pw.is_empty() && recovery.is_empty() {
+                    return Err("Enter a password or recovery key".into());
+                }
+                let v = Vault::read(path, pw, recovery)?;
+                let change = get("op") == "vaultPassword";
+                if change
+                    && self
+                        .1
+                        .as_ref()
+                        .is_none_or(|current| current.db_key != v.db_key)
+                {
+                    return Err("Database mismatch".into());
+                }
+                let mut next = Self::unlocked(path, v)?;
+                if change || !recovery.is_empty() {
+                    let v = next.1.as_mut().unwrap();
+                    v.reset(get("newPassword"))?;
+                    v.persist(path)?;
+                }
+                *self = next;
+            }
+            _ => return Err("Unknown security operation".into()),
+        }
+        Ok(Value::Null)
+    }
+    pub fn finish_sync(
+        &mut self,
+        path: &Path,
+        cfg: Value,
+        mut out: crate::s3::Outcome,
+    ) -> Result<Value> {
+        out.vault.ring["s3"] = cfg;
+        if let Some(current) = &self.1 {
+            if current.db_key != out.vault.db_key {
+                return Err("Database changed".into());
+            }
+            out.vault.persist(path)?;
+            self.1 = Some(out.vault);
+        } else {
+            if !self.snapshot()?.notes.is_empty() {
+                return Err("Restore requires an empty database".into());
+            }
+            self.encrypt(path, out.vault)?;
+        }
+        let mut updates = json!({});
+        let tx = self.0.as_mut().unwrap().transaction()?;
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS s3_base(id TEXT PRIMARY KEY, digest TEXT NOT NULL);",
+        )?;
+        for (id, n) in out.changes.as_object().ok_or("Missing updates")? {
+            // A keystroke during network I/O invalidates this note's snapshot.
+            // Keep its old baseline so the next sync can resolve the concurrent edit.
+            use rusqlite::OptionalExtension;
+            let current = tx
+                .query_row("SELECT modified,payload FROM notes WHERE id=?", [id], |r| {
+                    Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+                })
+                .optional()?;
+            let actual = if let Some((time, payload)) = current {
+                let mut refs = tx.prepare(
+                    "SELECT position,hash FROM note_files WHERE note=? ORDER BY position DESC",
+                )?;
+                let parts = refs
+                    .query_map([id], |r| {
+                        Ok((r.get::<_, usize>(0)?, r.get::<_, String>(1)?))
+                    })?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                Some(crate::s3::record_digest(
+                    &json!({"time":time,"payload":payload,"refs":parts}),
+                )?)
+            } else {
+                None
+            };
+            if actual.as_ref() != out.expected.get(id) {
+                out.base.remove(id);
+                continue;
+            }
+            put(&tx, id, n)?;
+            updates[id] = n.clone();
+        }
+        for (id, digest) in out.base {
+            tx.execute("INSERT INTO s3_base VALUES(?,?) ON CONFLICT(id) DO UPDATE SET digest=excluded.digest WHERE digest<>excluded.digest",params![id,digest])?;
+        }
+        tx.execute("DELETE FROM attachments WHERE NOT EXISTS(SELECT 1 FROM note_files WHERE note_files.hash=attachments.hash)",[])?;
+        tx.commit()?;
+        Ok(updates)
+    }
 }

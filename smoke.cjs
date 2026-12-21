@@ -40,9 +40,11 @@ const { chromium } = require('playwright'),
             if (v.op === 'save') Object.assign(this.notes, v.notes);
             if (v.op === 'search') {
               const matches = Object.keys(this.notes).filter((k) =>
-                ['title', 'tags', 'text'].some((field) =>
-                  this.notes[k][field]?.toLowerCase().includes(v.query),
-                ),
+                !this.notes[k].deleted &&
+                v.titles.every(t => this.notes[k].title.toLowerCase().includes(t)) &&
+                v.words.every(t => ['title', 'tags', 'text'].some(field =>
+                  this.notes[k][field]?.toLowerCase().includes(t),
+                )),
               );
               queueMicrotask(() => receive({ op: 'search', data: { query: v.query, matches } }));
               return;
@@ -159,7 +161,18 @@ const { chromium } = require('playwright'),
     await p.fill('#title', 'First');
     await p.fill('#tags', 'Dev, test');
     await p.fill('#edit', '中文内容');
-    await p.click('#add');
+    const newNote = p.locator('#newNote');
+    await p.hover('#edit');
+    assert.equal(await newNote.evaluate(el=>getComputedStyle(el).opacity), '0');
+    const headerPositions = () => p.locator('#count,#listSort').evaluateAll(els=>els.map(el=>el.getBoundingClientRect().x));
+    const positions = await headerPositions();
+    await p.hover('#search');
+    assert.equal(await newNote.evaluate(el=>getComputedStyle(el).opacity), '1');
+    assert.deepEqual(await headerPositions(),positions);
+    await newNote.click();
+    assert.equal(await p.locator('#add').count(), 0);
+    assert(await p.evaluate(() => document.activeElement.id === 'title'));
+    assert.equal(await p.inputValue('#title'), '');
     await p.fill('#title', 'Second');
     await p.click('#pickTag');
     const menu = await p.locator('#suggestions').boundingBox();
@@ -202,6 +215,17 @@ const { chromium } = require('playwright'),
     assert.equal(await p.innerText('#list b mark'), 'irs');
     await p.fill('#search', '');
     for (const [query, expected] of [
+      ['#dev #test', ['First']],
+      ['#dev #other', []],
+      ['#Dev 中文', ['First']],
+      ['#dev Developer', []],
+      ['first 中文 test', ['First']],
+      ['Developer C++', ['Second']],
+      ['"Developer guide"', ['Second']],
+      ['"Developer C++"', []],
+      ['title:irs', ['First']],
+      ['title:Dev', []],
+      ['title:First 中文', ['First']],
       ['IRs', ['First']],
       ['中文', ['First']],
       ['esT', ['First']],
@@ -218,6 +242,7 @@ const { chromium } = require('playwright'),
       await p.fill('#search', query);
       assert.deepEqual((await p.locator('#list b').allTextContents()).sort(), expected);
     }
+    const normalFirst = await p.locator('#list > div').filter({hasText:'First'}).first().innerHTML();
     await p.fill('#search', '#Dev');
     await p.click('#clearSearch');
     assert(await p.isHidden('#clearSearch'));
@@ -234,6 +259,17 @@ const { chromium } = require('playwright'),
     assert.equal(await p.locator('#filter').count(), 0);
     await p.fill('#search', '#');
     assert.equal(await p.locator('#searchTags button').count(), 2);
+    await p.fill('#search','Developer guide');
+    assert.deepEqual(await p.locator('.snippets mark').allTextContents(), ['Developer', 'guide']);
+    await p.fill('#search', '#Dev #es');
+    await p.click('#searchTags button');
+    assert.equal(await p.inputValue('#search'), '#Dev #test');
+    assert.equal(await p.innerHTML('#list > div'), normalFirst);
+    assert.equal(await p.innerText('#list b'), 'First');
+    assert.equal(await p.locator('#list mark').count(), 0);
+    await p.fill('#search','title:First');
+    assert.equal(await p.innerText('#list b mark'),'First');
+    assert.equal(await p.locator('#list .snippets button').count(),0);
     await p.fill('#search', '#dE');
     assert.equal(await p.innerText('#searchTags span'), 'Dev');
     await p.keyboard.press('ArrowDown');
@@ -251,8 +287,9 @@ const { chromium } = require('playwright'),
     await p.fill('#search', '#test');
     assert.equal(await p.locator('#list b').innerText(), 'First');
     assert.doesNotMatch(await p.innerText('#list'), /#dev|#test/i);
-    assert.equal((await p.innerText('#list')).trim(), 'First');
-    assert.equal(await p.locator('#list :is(mark,small,.snippets,.toggleHits)').count(),0);
+    assert.equal(await p.innerHTML('#list > div'), normalFirst);
+    assert.equal(await p.locator('#list small:visible').count(),2);
+    assert.equal(await p.locator('#list :is(mark,.snippets,.toggleHits)').count(),0);
     await p.evaluate(() => receive({op:'search',data:{query:'test',matches:[]}}));
     assert.equal(await p.innerText('#list b'), 'First');
     await p.click('#list b');
@@ -282,7 +319,7 @@ const { chromium } = require('playwright'),
     assert.equal(await p.locator('td').count(), 15);
     assert(await p.locator('#edit .hljs-keyword').count());
     assert((await p.innerText('#edit')).includes('Publish'));
-    await p.click('#add');
+    await p.evaluate(() => window.createNote());
     await p.fill('#edit', 'Before');
     await p.keyboard.press('Enter');
     await p.click('#code');
@@ -368,7 +405,7 @@ const { chromium } = require('playwright'),
     await p.evaluate(()=>delete navigator.clipboard);
     await p.keyboard.press('Meta+z');
     assert.equal(await p.textContent('#edit pre'),'public class Test {}');
-    await p.click('#add');
+    await p.evaluate(() => window.createNote());
     await p.fill('#title','Block boundaries');
     await p.evaluate(() => {
       document.querySelector('#edit').innerHTML =
@@ -386,17 +423,17 @@ const { chromium } = require('playwright'),
       assert.equal(await p.locator('#edit pre').first().textContent(),updatedCode);
       assert.equal(await p.locator('#edit pre + p').first().textContent(),'Mac 下 gcc 编译 cpp 代码问题');
     }
-    await p.click('#add');
+    await p.evaluate(() => window.createNote());
     await p.click('#list b:text-is("Block boundaries")');
     assert.equal(await p.textContent('#edit pre code.language-cpp'), updatedCode);
-    await p.click('#add');
+    await p.evaluate(() => window.createNote());
     await p.fill('#title','Auto language');
     await p.click('#edit');
     await p.click('#code');
     await p.fill('#source','fn main() {}');
     await p.click('#ok');
     assert.equal(await p.textContent('#edit code.language-rust'), 'fn main() {}');
-    await p.click('#add');
+    await p.evaluate(() => window.createNote());
     await p.fill('#title','Grid test');
     await p.click('#edit');
     await p.click('#table');
@@ -477,7 +514,7 @@ const { chromium } = require('playwright'),
     await cells.last().click();
     await p.keyboard.press('Tab');
     assert.equal(await p.locator('#edit tr').count(),3);
-    await p.click('#add');
+    await p.evaluate(() => window.createNote());
     await p.click('#list b:text-is("Grid test")');
     assert.equal(await p.locator('#edit th').first().evaluate(el=>el.style.backgroundColor),'rgb(255, 0, 0)');
     await cells.first().click();
@@ -502,7 +539,7 @@ const { chromium } = require('playwright'),
     await p.keyboard.press('Meta+Backslash');
     assert.equal((await gridTable.boundingBox()).width,480);
     await p.keyboard.press('Meta+Backslash');
-    await p.click('#add');
+    await p.evaluate(() => window.createNote());
     await p.click('#list b:text-is("Grid test")');
     await cells.first().click();
     await openTableMenu();
@@ -551,7 +588,7 @@ const { chromium } = require('playwright'),
     await p.keyboard.press('Meta+z');
     assert(Math.abs((await firstCol.boundingBox()).width-beforeDrag.width)<2);
     await p.keyboard.press('Meta+Shift+z');
-    await p.click('#add');
+    await p.evaluate(() => window.createNote());
     await p.click('#list b:text-is("Grid test")');
     assert(Math.abs((await firstCol.boundingBox()).width-beforeDrag.width-30)<2);
     await firstCol.click();
@@ -566,7 +603,7 @@ const { chromium } = require('playwright'),
     await p.keyboard.press('Meta+z');
     assert(Math.abs((await gridTable.boundingBox()).width-startWidth)<2);
     await p.keyboard.press('Meta+Shift+z');
-    await p.click('#add');
+    await p.evaluate(() => window.createNote());
     await p.click('#list b:text-is("Grid test")');
     assert(Math.abs((await gridTable.boundingBox()).width-startWidth+70)<2);
     await firstCol.click();
@@ -574,7 +611,7 @@ const { chromium } = require('playwright'),
     await p.click('#tableTools button[value=deleteTable]');
     await p.click('#ok');
     assert.equal(await p.locator('#edit table').count(),0);
-    await p.click('#add');
+    await p.evaluate(() => window.createNote());
     await p.fill('#title', 'Wiki');
     await p.click('#edit');
     await p.keyboard.type('# Hello **bold**');
@@ -608,7 +645,7 @@ const { chromium } = require('playwright'),
           ),
       );
     }
-    await p.click('#add');
+    await p.evaluate(() => window.createNote());
     await p.click('#edit');
     await p.keyboard.type('```java');
     await p.keyboard.press('Enter');
@@ -659,7 +696,7 @@ const { chromium } = require('playwright'),
     await p.click('#edit pre');
     await p.keyboard.press('Escape');
     await p.waitForSelector('#edit pre .hljs-comment');
-    await p.click('#add');
+    await p.evaluate(() => window.createNote());
     await p.click('#edit');
     await p.keyboard.type('```python');
     await p.keyboard.press('Enter');
@@ -668,7 +705,7 @@ const { chromium } = require('playwright'),
     assert.equal(await p.locator('#edit pre').count(), 0);
     await p.click('#list b:text-is("Java test")');
     assert.equal((await p.innerText('#edit pre')).trim(), 'public class Test {}\n// line two');
-    await p.click('#add');
+    await p.evaluate(() => window.createNote());
     await p.fill('#edit', 'abc');
     for (const style of ['h1', 'h2', 'h3', 'p', 'h1', 'p']) {
       await p.selectOption('#heading', style);
@@ -685,7 +722,7 @@ const { chromium } = require('playwright'),
     await p.waitForFunction(() => document.querySelector('#heading').value === 'h2');
     await p.selectOption('#heading', 'p');
     assert.equal(await p.locator('#edit h2').count(), 0);
-    await p.click('#add');
+    await p.evaluate(() => window.createNote());
     await p.fill('#edit', 'Item');
     for (const type of ['ul', 'ol', 'ul', '']) {
       await p.selectOption('#listStyle', type);
@@ -794,7 +831,8 @@ const { chromium } = require('playwright'),
     await p.check('#showDate');
     assert.equal(await rowButton.evaluate(el => getComputedStyle(el).paddingTop), '16px');
     await p.click('#syncTab');
-    await p.click('#manageSync');
+    assert.equal(await p.locator('#sidebar #sync').count(), 0);
+    await p.click('#syncPanel #sync');
     await p.click('#dismiss');
     await p.click('#prefClose');
     await p.keyboard.press('Meta+,');
@@ -822,6 +860,8 @@ const { chromium } = require('playwright'),
     assert.equal(await p.inputValue('#editorSize'), '17');
     assert(await p.isChecked('#showPreview'));
     await p.keyboard.press('Escape');
+    await p.keyboard.press('Meta+,');
+    await p.click('#syncTab');
     await p.click('#sync');
     await p.waitForSelector('#remote');
     assert.equal(await p.inputValue('#functionName'), 'nevernote-sync');
@@ -833,7 +873,8 @@ const { chromium } = require('playwright'),
     await p.click('#folderMode');
     await p.waitForSelector('#folder');
     await p.click('#cancel');
-    await p.click('#add');
+    await p.click('#prefClose');
+    await p.evaluate(() => window.createNote());
     await p.fill('#title', 'Image test');
     await p.click('#edit');
     await p.evaluate(async () => {
@@ -914,7 +955,7 @@ const { chromium } = require('playwright'),
       assert(aligned);
     }
     await p.click('#imageBorder');
-    await p.click('#add');
+    await p.evaluate(() => window.createNote());
     await p.click('#list b:text-is("Image test")');
     assert.equal((await img.boundingBox()).height, 100);
     await img.click();
@@ -927,7 +968,7 @@ const { chromium } = require('playwright'),
     assert.equal(await img.evaluate((el) => getComputedStyle(el).float), 'none');
     await p.dblclick('#imageGrip');
     assert.equal((await img.boundingBox()).width, 400);
-    await p.click('#add');
+    await p.evaluate(() => window.createNote());
     const created = await p.getAttribute('#createdAt', 'datetime');
     assert(created);
     await p.fill('#title', 'Timestamp test');
@@ -1020,7 +1061,7 @@ const { chromium } = require('playwright'),
     await charts.last().dblclick();
     assert.equal(await p.inputValue('#steps'), 'flowchart TD\n    S0["Start"] --> S1["End"]');
     await p.click('#cancel');
-    await p.click('#add');
+    await p.evaluate(() => window.createNote());
     await p.click('#edit');
     await p.click('#flow');
     await p.click('#ok');
@@ -1105,7 +1146,7 @@ const { chromium } = require('playwright'),
       await p.keyboard.press(key);
       assert(await p.evaluate(() => document.activeElement.id === 'search'));
     }
-    await p.click('#add');
+    await p.evaluate(() => window.createNote());
     await p.fill('#edit','C++ and c++');
     const editorBounds = await p.locator('#edit').boundingBox();
     await p.keyboard.press('Meta+f');
@@ -1120,6 +1161,30 @@ const { chromium } = require('playwright'),
     assert(await p.isHidden('#noteFind'));
     assert.deepEqual(await p.locator('#edit').boundingBox(), editorBounds);
     assert.equal(await p.innerText('#edit'),'C++ and c++');
+    await p.evaluate(() => {
+      const data = Object.fromEntries(['A','B','C','D','E'].map((title, i) =>
+        [title, {title, tags:'', text:title === 'D' ? 'other' : 'match', html:'', time:100-i}]));
+      window.ipc.notes = data;
+      receive({op:'load', data});
+    });
+    await p.selectOption('#listSort', 'title');
+    async function deleteAndCheck(title, expected) {
+      const row = p.locator('#list > [data-key="' + title + '"]');
+      await row.locator('b').click();
+      await row.hover();
+      await row.locator('.deleteNote').click();
+      await p.click('#ok');
+      await p.waitForSelector('#list .removing', { state: 'detached' });
+      assert.equal(await p.inputValue('#title'), expected);
+      assert.equal(await p.innerText('#list :is(.selected,.active) b'), expected);
+      assert.equal(await p.evaluate(() => document.activeElement.closest('[data-key]')?.dataset.key), expected);
+    }
+    await deleteAndCheck('B','C');
+    await p.fill('#search','match');
+    await deleteAndCheck('C','E');
+    await deleteAndCheck('E','A');
+    await p.fill('#search','');
+    await p.selectOption('#listSort', 'recent');
     const data = {
       a: {title:'First', tags:'', html:'Alpha', text:'Alpha', time:1},
       b: {title:'Second', tags:'', html:'Beta', text:'Beta', time:2},
@@ -1152,8 +1217,11 @@ const { chromium } = require('playwright'),
         if (msg.op === 'save') window.changes = msg.notes;
       }};
     }, data);
-    await child.setContent(fs.readFileSync('src/index.html','utf8')
-      .replace('/*bundle*/', () => fs.readFileSync('src/bundle.js','utf8')));
+    const childHtml = fs.readFileSync('src/index.html','utf8');
+    // Check the initial layout before the editor bundle can hide the sidebar.
+    await child.setContent(childHtml);
+    assert(await child.isHidden('#sidebar'));
+    await child.setContent(childHtml.replace('/*bundle*/', () => fs.readFileSync('src/bundle.js','utf8')));
     assert.equal(await child.inputValue('#title'), 'First');
     await child.keyboard.press('Meta+Backslash');
     assert(await child.isHidden('#sidebar'));
@@ -1178,6 +1246,8 @@ const { chromium } = require('playwright'),
     await p.hover('#list .active');
     await p.click('#list .active .deleteNote');
     assert.match(await p.innerText('#label'), /Changed in main/);
+    const modalAnimation = () => p.locator('#modal').evaluate(el => getComputedStyle(el).animationName);
+    assert.equal(await modalAnimation(), 'confirmNoteIn');
     await p.click('#cancel');
     assert.equal(await p.locator('#list b').count(), 2);
     const other = p.locator('#list > div[data-key="b"]');
@@ -1186,6 +1256,7 @@ const { chromium } = require('playwright'),
     await other.locator('.deleteNote').click();
     assert.match(await p.innerText('#label'), /Second/);
     await p.click('#cancel');
+    assert.equal(await p.locator('#list .removing').count(),0);
     await p.fill('#search', 'Second');
     await p.hover('#list b');
     await p.click('#list .result .deleteNote');
@@ -1193,15 +1264,23 @@ const { chromium } = require('playwright'),
     await p.click('#ok');
     assert.equal(await p.inputValue('#title'), 'Changed in main');
     assert(await p.evaluate(() => window.ipc.notes.b.deleted && !window.ipc.notes.a.deleted));
+    assert(await p.locator('#list .removing').evaluate(el => el.inert && el.getAnimations().length === 1));
+    await p.waitForSelector('#list .removing', {state:'detached'});
+    assert.equal(await p.innerText('#count'),'0 RESULTS');
+    await p.emulateMedia({reducedMotion:'reduce'});
     await p.fill('#search', '');
     assert.equal(await p.innerText('#list b'), 'Changed in main');
     await p.hover('#list .active');
     await p.click('#list .active .deleteNote');
+    assert.equal(await modalAnimation(), 'none');
     await p.click('#ok');
     assert(await p.evaluate(() => window.ipc.notes.a.deleted));
+    assert.equal(await p.locator('#list .removing').count(),0);
+    await p.emulateMedia({reducedMotion:'no-preference'});
     assert.equal(await p.locator('#importMarkdown').count(), 0);
     async function importFile(body, extra) {
       await p.evaluate(() => window.openMarkdownImport());
+      assert.equal(await modalAnimation(), 'none');
       assert(await p.isDisabled('#ok'));
       await p.evaluate(text=>window.markdownReply({name:'Reading.md',text}),body);
       assert.equal(await p.inputValue('#extraTags'), 'Evernote');
@@ -1297,7 +1376,7 @@ const { chromium } = require('playwright'),
     await p.setInputFiles('#imageFiles',{name:'missing.png',mimeType:'image/png',buffer:Buffer.from(png.split(',')[1],'base64')});
     await p.click('#ok');
     assert.equal(await p.locator('#edit img').getAttribute('src'),png);
-    await p.click('#add');
+    await p.evaluate(() => window.createNote());
     await p.click('#list b:text-is("Images")');
     assert.equal(await p.locator('#edit img').getAttribute('src'),png);
     await p.locator('#edit img').evaluate(img=>img.decode());
@@ -1333,7 +1412,7 @@ const { chromium } = require('playwright'),
       const bounds = list.getBoundingClientRect();
       return row.top >= bounds.top && row.bottom <= bounds.bottom && document.activeElement.id === 'edit';
     }));
-    await p.click('#add');
+    await p.evaluate(() => window.createNote());
     await p.fill('#title','Soft line breaks');
     await p.click('#edit');
     await p.evaluate(()=>{
@@ -1362,7 +1441,7 @@ const { chromium } = require('playwright'),
       assert(tops[1] > tops[0] && tops[2]-tops[1] > tops[1]-tops[0]+4);
     };
     await checkSpacing();
-    await p.click('#add');
+    await p.evaluate(() => window.createNote());
     await p.click('#list b:text-is("Soft line breaks")');
     await checkSpacing();
     for (const tag of ['', 'div', 'p']) {
@@ -1394,7 +1473,7 @@ const { chromium } = require('playwright'),
     assert.equal(await p.locator('#edit pre br').count(), 0);
     assert.equal(await p.locator('#edit p').first().innerText(), 'First\nSecond\nThird');
     await p.fill('#title','Imported soft breaks');
-    await p.click('#add');
+    await p.evaluate(() => window.createNote());
     await p.click('#list b:text-is("Imported soft breaks")');
     assert.equal(await p.locator('#edit p:first-child br').count(), 2);
     await p.evaluate(()=>{

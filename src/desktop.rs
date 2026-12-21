@@ -11,6 +11,7 @@ enum Message {
     Request(WindowId, Value),
     Reply(WindowId, Value),
     Settings,
+    NewNote,
     ImportMarkdown,
     MarkdownDrop(WindowId, Vec<PathBuf>),
     MarkdownHover(WindowId, bool),
@@ -95,6 +96,7 @@ impl View {
 pub fn run(default_path: PathBuf) {
     let mut path = default_path.clone();
     let mut syncing = 0usize;
+    let mut new_note_on_load = None;
     let events = EventLoopBuilder::<Message>::with_user_event().build();
     let proxy = events.create_proxy();
     let main = View::create(&events, proxy.clone(), None, "Nevernote").unwrap();
@@ -142,6 +144,24 @@ pub fn run(default_path: PathBuf) {
                         store = next;
                     }
                     Err(e) => {database_alert("Cannot open window",&e,false);}
+                }
+                return;
+            }
+            Event::UserEvent(Message::NewNote) => {
+                if let Some(main) = views.values().find(|v| v.note.is_none()) {
+                    main.window.set_minimized(false);
+                    main.window.set_focus();
+                    let _ = main.web.evaluate_script("window.createNote?.()");
+                } else {
+                    // Only standalone note windows remain. Load the database before creating.
+                    let title = if path == default_path { "Nevernote".to_owned() } else { format!("Nevernote — {}", path.display()) };
+                    match View::create(target, proxy.clone(), None, &title) {
+                        Ok(main) => {
+                            new_note_on_load = Some(main.window.id());
+                            views.insert(main.window.id(), main);
+                        }
+                        Err(e) => { database_alert("Cannot open window", &e, false); }
+                    }
                 }
                 return;
             }
@@ -311,6 +331,12 @@ pub fn run(default_path: PathBuf) {
         };
         if let Some(view) = views.get(&id) {
             view.receive(&reply);
+            if new_note_on_load == Some(id) && reply["op"] == "load" {
+                new_note_on_load = None;
+                if reply["error"].is_null() {
+                    let _ = view.web.evaluate_script("window.createNote?.()");
+                }
+            }
         }
         if reply["op"] == "setPreferences" && reply["data"].is_object() {
             let updated = json!({"op":"preferences","data":reply["data"]});
@@ -389,10 +415,13 @@ fn install_menu(
     let target: objc2::rc::Retained<MenuTarget> = unsafe { objc2::msg_send![super(target), init] };
     let settings = add(&app_menu, "Settings…", sel!(openSettings:), ",");
     // The event loop retains the target for the lifetime of the menu.
+    let new_note = add(&file, "New Note", sel!(newNote:), "n");
+    file.addItem(&NSMenuItem::separatorItem(mtm));
     let open = add(&file, "Open Database…", sel!(openDatabase:), "o");
     let default_db = add(&file, "Open Default Database", sel!(defaultDatabase:), "");
     let backup = add(&file, "Back Up Database…", sel!(backupDatabase:), "");
     unsafe {
+        new_note.setTarget(Some(&target));
         open.setTarget(Some(&target));
         default_db.setTarget(Some(&target));
         backup.setTarget(Some(&target));
@@ -430,6 +459,11 @@ objc2::define_class!(
  #[ivars=tao::event_loop::EventLoopProxy<Message>]
  struct MenuTarget;
  impl MenuTarget{
+    #[unsafe(method(newNote:))]
+    fn new_note(&self,_sender:&objc2::runtime::AnyObject){
+      use objc2::DefinedClass;
+      let _=self.ivars().send_event(Message::NewNote);
+    }
     #[unsafe(method(backupDatabase:))]
     fn backup_database(&self,_sender:&objc2::runtime::AnyObject){
       use objc2::DefinedClass;

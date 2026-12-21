@@ -101,7 +101,7 @@ export function preferences(send, render, sync) {
     apply(defaults);
     save();
   };
-  $('manageSync').onclick = sync;
+  $('sync').onclick = sync;
   return {
     get defaultImportTags() { return importTags; },
     receive(op, data, error) {

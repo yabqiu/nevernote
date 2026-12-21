@@ -1,48 +1,69 @@
 import { splitTags } from './tags.js';
 // Work with the same plain text that is indexed in SQLite, never with the note HTML.
-function highlight(parent, text, pattern, firstOnly = false) {
+function highlight(parent, text, pattern, oncePerTerm = false) {
   let offset = 0,
     count = 0;
+  const seen = new Set();
   for (const match of text.matchAll(pattern)) {
+    if (oncePerTerm) {
+      const key = match[0].toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+    }
     const mark = document.createElement('mark');
     mark.textContent = match[0];
     parent.append(text.slice(offset, match.index), mark);
     offset = match.index + match[0].length;
     count++;
-    if (firstOnly) break;
   }
   parent.append(text.slice(offset));
   return count;
 }
 
-export function searchResult(note, keyword, open, active, tagOnly = false) {
-  const tags = splitTags(note.tags || '').filter(tag =>
-    tagOnly ? tag.toLowerCase() === keyword : tag.toLowerCase().includes(keyword),
-  );
+// The caller lowercases the query, just like the SQLite index.
+export function parseSearch(query) {
+  const tags = new Set(), words = new Set(), titles = new Set();
+  for (const token of query.matchAll(/(?:^|\s+)(#|title:)?(?:"([^"]*)"?|(\S*))/g)) {
+    const value = token[2] ?? token[3];
+    if (!value) return null;
+    (token[1] === '#' ? tags : token[1] ? titles : words).add(value);
+  }
+  function pattern(values) {
+    if (!values.size) return null;
+    return new RegExp([...values].sort((a,b) => b.length - a.length)
+      .map(term => term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'giu');
+  }
+  return {
+    tags: [...tags], words: [...words], titles: [...titles],
+    bodyPattern: pattern(words), titlePattern: pattern(new Set([...words, ...titles])),
+  };
+}
+
+export function matchesTags(note, terms) {
+  if (!terms.length) return true;
+  const tags = splitTags(note.tags || '').map(tag => tag.toLowerCase());
+  return terms.every(term => tags.includes(term));
+}
+
+export function searchResult(note, search, open, active) {
+  const allTags = splitTags(note.tags || '');
+  const pattern = search.bodyPattern;
+  const tags = allTags.filter(tag => search.words.some(word => tag.toLowerCase().includes(word)));
   const title = document.createElement('button');
   const name = document.createElement('b');
   title.append(name);
   title.onclick = open;
-  if (tagOnly) {
-    if (!tags.length) return null;
-    const row = document.createElement('div');
-    row.className = active ? 'tagMatch active' : 'tagMatch';
-    name.textContent = note.title || 'Untitled';
-    row.append(title);
-    return row;
-  }
-  const pattern = new RegExp(keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu');
   const result = document.createElement('section');
   result.className = 'result' + (active ? ' selected' : '');
   const heading = document.createElement('div');
-  let hits = highlight(name, note.title || 'Untitled', pattern);
+  let hits = highlight(name, note.title || 'Untitled', search.titlePattern);
   const count = document.createElement('span');
   title.append(count);
   const snippets = document.createElement('div');
   snippets.className = 'snippets';
-  const text = note.text;
+  const text = note.text || '';
   let first;
-  for (const match of text.matchAll(pattern)) {
+  if (pattern) for (const match of text.matchAll(pattern)) {
     first ??= match;
     hits++;
   }

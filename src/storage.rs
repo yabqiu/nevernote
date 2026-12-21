@@ -112,21 +112,56 @@ fn load(db: &Connection) -> Result<Value> {
     }
     Ok(out)
 }
-fn search(db: &Connection, query: &str) -> Result<Value> {
-    let q = query.to_lowercase();
-    let (condition, value) = if q.chars().count() >= 3 {
-        (
-            "notes_fts MATCH ?1",
-            format!("\"{}\"", q.replace('"', "\"\"")),
-        )
-    } else {
-        ("instr(title,?1) OR instr(body,?1) OR instr(tags,?1)", q)
-    };
+fn search(db: &Connection, request: &Value) -> Result<Value> {
+    let query = request["query"].as_str().ok_or("Missing query")?;
+    let fallback = [Value::String(query.to_owned())];
+    let words = request["words"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or(&fallback);
+    let titles = request["titles"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let mut phrases = Vec::new();
+    let mut clauses = Vec::new();
+    let mut params = Vec::new();
+    for (terms, title_only) in [(words, false), (titles, true)] {
+        for term in terms {
+            let q = term.as_str().ok_or("Invalid search term")?.to_lowercase();
+            if q.is_empty() {
+                return Err("Empty search term".into());
+            }
+            if q.chars().count() >= 3 {
+                let scope = if title_only { "title : " } else { "" };
+                phrases.push(format!("{scope}\"{}\"", q.replace('"', "\"\"")));
+            } else {
+                // The trigram index cannot match one or two characters.
+                params.push(q);
+                let i = params.len();
+                clauses.push(if title_only {
+                    format!("instr(title,?{i})")
+                } else {
+                    format!("(instr(title,?{i}) OR instr(body,?{i}) OR instr(tags,?{i}))")
+                });
+            }
+        }
+    }
+    if !phrases.is_empty() {
+        params.push(phrases.join(" AND "));
+        clauses.push(format!("notes_fts MATCH ?{}", params.len()));
+    }
+    if clauses.is_empty() {
+        return Err("Missing search terms".into());
+    }
     let mut stmt = db.prepare(&format!(
-        "SELECT id FROM notes_fts JOIN notes ON notes.rowid=notes_fts.rowid WHERE {condition}"
+        "SELECT id FROM notes_fts JOIN notes ON notes.rowid=notes_fts.rowid WHERE {}",
+        clauses.join(" AND ")
     ))?;
     let ids = stmt
-        .query_map([value], |r| r.get::<_, String>(0))?
+        .query_map(rusqlite::params_from_iter(params), |r| {
+            r.get::<_, String>(0)
+        })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(json!({"matches":ids,"query":query}))
 }
@@ -142,7 +177,7 @@ impl Store {
         let tx = db.transaction()?;
         let result = match v["op"].as_str() {
             Some("load") => load(&tx)?,
-            Some("search") => search(&tx, v["query"].as_str().ok_or("Missing query")?)?,
+            Some("search") => search(&tx, v)?,
             Some("save") => {
                 for (id, n) in v["notes"].as_object().ok_or("Missing notes")? {
                     put(&tx, id, n)?;
@@ -200,6 +235,15 @@ mod tests {
         assert_eq!(handle(&json!({"op":"load"}), &path)?, original);
         assert_eq!(fs::read_to_string(&legacy)?, original.to_string());
         let db = connect(&path)?;
+        let search = |db: &Connection, query: &str| super::search(db, &json!({"query":query}));
+        let matches = |words: &[&str], titles: &[&str]| {
+            super::search(&db, &json!({"query":"test","words":words,"titles":titles})).unwrap()["matches"].clone()
+        };
+        assert_eq!(matches(&["中文", "Dev", "C++"], &["ava"]), json!(["a"]));
+        assert_eq!(matches(&["Java", "other"], &[]), json!([]));
+        assert_eq!(matches(&["中文内容"], &["ja"]), json!(["a"]));
+        assert_eq!(matches(&[], &["C++"]), json!([]));
+        assert_eq!(matches(&[], &["中文"]), json!([]));
         let count = || {
             db.query_row(
                 "SELECT count(*) FROM attachments WHERE typeof(bytes)='blob'",

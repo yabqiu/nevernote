@@ -131,23 +131,6 @@
       border-right: 1px solid var(--ui-line, #e1e6f1);
       color: var(--ui-text, #202947);
     }
-    aside header:first-child {
-      align-items: stretch;
-      flex-wrap: nowrap;
-      gap: 8px;
-    }
-    #sync {
-      font-size: 12px;
-    }
-    #add {
-      flex: 1;
-      padding: 12px;
-      font-weight: 650;
-    }
-    #add:hover {
-      background: var(--ui-strong, #4145ae);
-      color: white;
-    }
     #count:hover { color: var(--ui-strong, #454aac); background: var(--ui-hover, #e9edff); }
     #count {
       background: transparent;
@@ -162,6 +145,11 @@
     #list {
       overflow: auto;
       flex: 1;
+    }
+    #list > .removing {
+      overflow: hidden;
+      pointer-events: none;
+      overflow-anchor: none;
     }
     #list.markdownDrop {
       outline: 2px dashed var(--ui-accent, #5963d8);
@@ -201,11 +189,9 @@
       border: none;
       color: var(--ui-muted, #606b90);
     }
-    #list > .tagMatch > button:first-child,
     .hidePreview.hideDate #list > div[data-key] > button:first-child {
       padding-block: 7px;
     }
-    #list > .tagMatch > .deleteNote,
     .hidePreview.hideDate #list > div[data-key] > .deleteNote {
       top: 50%;
       transform: translateY(-50%);
@@ -638,6 +624,22 @@
       width: 460px;
       padding: 26px;
     }
+    @media (prefers-reduced-motion: no-preference) {
+      #modal[open][data-kind="delete-note"] {
+        animation: confirmNoteIn 180ms cubic-bezier(.2,.8,.3,1);
+      }
+      #modal[open][data-kind="delete-note"]::backdrop {
+        animation: confirmBackdropIn 160ms ease-out;
+      }
+    }
+    @keyframes confirmNoteIn {
+      from { opacity: 0; transform: translateY(6px) scale(.96); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    @keyframes confirmBackdropIn {
+      from { opacity: 0; }
+      to { opacity: 1; }
+    }
     dialog::backdrop {
       background: #16193366;
     }
@@ -874,8 +876,34 @@
       background: var(--ui-hover, #eef1f8);
     }
     #clearSearch:hover { background: var(--ui-active, #dce2ff); color: var(--ui-strong, #343885); }
-    #listHeader { margin-top: 6px; gap: 4px; }
+    #listHeader { margin-top: 6px; gap: 4px; flex-wrap: nowrap; }
+    #count { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #newNote {
+      display: grid;
+      place-items: center;
+      flex: none;
+      width: 24px;
+      height: 24px;
+      padding: 0;
+      border: none;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--ui-muted, #616e89);
+    }
+    #newNote:hover {
+      color: var(--ui-strong, #454eaf);
+      background: var(--ui-hover, #e9edff);
+    }
+    #sidebar:not(:hover) #newNote:not(:focus-visible) {
+      opacity: 0;
+      pointer-events: none;
+    }
+    @media (max-width: 960px) {
+      #count { letter-spacing: .4px; font-size: 10px; }
+      #listHeader { gap: 2px; }
+    }
     #listSort {
+      margin-left: auto;
       padding: 4px 2px;
       font-size: 12px;
       color: var(--ui-muted, #465574);
@@ -1541,7 +1569,7 @@
     :root[data-theme="graphite"] :is(button, input, select, nav, #overview dl div) {
       border-radius: 3px;
     }
-    :root[data-theme="rose"] :is(#add, #search, #list > div > button:first-child, #overview dl div) {
+    :root[data-theme="rose"] :is(#search, #list > div > button:first-child, #overview dl div) {
       border-radius: 14px;
     }
     :root[data-theme="ocean"] #list .active > button:first-child {
@@ -1603,11 +1631,7 @@
     }
     #theme label:has(:focus-visible) { outline: 2px dashed var(--ui-accent); outline-offset: 3px; }
   </style>
-  <aside id="sidebar">
-    <header>
-      <button class="primary" id="add">＋ New note</button>
-      <button id="sync">⇅ Sync</button>
-    </header>
+  <aside id="sidebar" hidden>
     <div id="searchBox">
     <input
       id="search"
@@ -1628,6 +1652,11 @@
     </div>
     <header id="listHeader">
       <button id="count" type="button" title="Notes overview (⌘1)" aria-label="Notes overview" aria-keyshortcuts="Meta+1 Control+1"></button>
+      <button id="newNote" type="button" title="New note (⌘N)" aria-label="New note" aria-keyshortcuts="Meta+n">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+          <path d="M5 12h14M12 5v14"/>
+        </svg>
+      </button>
       <select id="listSort" aria-label="Sort notes" title="Sort notes"></select>
     </header>
     <div id="list"></div>
@@ -1640,7 +1669,7 @@
         <div><dt>Unique tags</dt><dd id="totalTags"></dd></div>
         <div><dt>Untagged notes</dt><dd id="untaggedNotes"></dd></div>
       </dl>
-      <p id="emptyOverview">Create a new note or choose File → Import Markdown to get started.</p>
+      <p id="emptyOverview">Press ⌘N to create a note or choose File → Import Markdown to get started.</p>
       <div id="overviewLists">
         <section><h2>Recent notes</h2><div id="recentNotes"></div></section>
         <section><h2>Top tags</h2><div id="topTags"></div></section>
@@ -2003,9 +2032,9 @@
       </section>
       <section id="syncPanel" role="tabpanel" aria-labelledby="syncTab" hidden>
         <h3 id="syncHeading">Sync</h3>
-        <p>Configure the connection used when you click Sync.</p>
+        <p>Review your connection settings and start a manual sync.</p>
         <div class="syncRow">
-          AWS Lambda or encrypted folder<button id="manageSync">Configure…</button>
+          AWS Lambda or encrypted folder<button id="sync" class="primary">⇅ Sync…</button>
         </div>
       </section>
       <footer>

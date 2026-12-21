@@ -5,10 +5,10 @@ import { formatReply } from './format-code.js';
 import { importMarkdown } from './markdown-import.js';
 import { tableTools } from './tables.js';
 import { prepareFlow, diagramDialog } from './mermaid-editor.js';
-import { searchResult } from './search.js';
+import { matchesTags, parseSearch, searchResult } from './search.js';
 import { imageResize, imageCaret } from './images.js';
 import { preferences } from './preferences.js';
-import { createTags, searchTags } from './tags.js';
+import { createTags, searchTags, tagQuery } from './tags.js';
 import { codeBlocks, codeLanguage, setupCodeEditor, highlight as highlightCode } from './code-blocks.js';
 document.addEventListener('contextmenu', (event) => event.preventDefault(), true);
 import clean from 'dompurify';
@@ -91,6 +91,31 @@ function selectRow(key, button) {
 function listTimestamp(note) {
   return note.modifiedAt === null || !Number.isFinite(note.time) ? note.createdAt : note.time;
 }
+// Keep the outgoing row only for the visual transition. Saving never waits for it.
+let outgoingRow, focusAfterDelete;
+function animateRemoval(list, row, index) {
+  const height = row.getBoundingClientRect().height;
+  if (!height || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  row.classList.remove('active', 'selected');
+  row.inert = true;
+  row.setAttribute('aria-hidden', 'true');
+  row.classList.add('removing');
+  row.querySelector('.deleteNote')?.remove();
+  outgoingRow = { row, index, height, query: list.dataset.query, sort: list.dataset.sort };
+}
+function finishRemoval(list) {
+  if (!outgoingRow) return;
+  const { row, index, height, query, sort } = outgoingRow;
+  outgoingRow = null;
+  if (query !== list.dataset.query || sort !== list.dataset.sort) return;
+  list.insertBefore(row, list.children[index] || null);
+  const animation = row.animate([
+    { height: height + 'px', opacity: 1, transform: 'translateX(0)' },
+    { height: height + 'px', opacity: 0, transform: 'translateX(-10px)', offset: 0.45 },
+    { height: '0px', opacity: 0, paddingBlock: '0px' },
+  ], { duration: 240, easing: 'ease-in-out', fill: 'forwards' });
+  animation.onfinish = animation.oncancel = () => row.remove();
+}
 function render(matches) {
   if (standalone) return;
   const keys = live();
@@ -114,10 +139,9 @@ function render(matches) {
     });
   }
   const q = $('search').value.trim().toLowerCase();
-  const tagOnly = q.startsWith('#');
-  const keyword = tagOnly ? q.slice(1).trim() : q;
-  if (keyword && !tagOnly && !matches) {
-    send('search', { query: keyword });
+  const search = q ? parseSearch(q) : null;
+  if (search?.titlePattern && !matches) {
+    send('search', { query: q, words: search.words, titles: search.titles });
     return;
   }
   const list = $('list');
@@ -127,13 +151,11 @@ function render(matches) {
   list.replaceChildren();
   for (const k of keys) {
     const n = notes[k];
-    if (tagOnly || matches) {
-      if (tagOnly || matches.has(k)) {
-        const row = searchResult(n, keyword, event => selectRow(k, event.currentTarget), k === id, tagOnly);
-        if (!row) continue;
-        bindNote(row, row.querySelector('b').parentElement, k);
-        list.append(row);
-      }
+    if (q && (!search || (matches && !matches.has(k)) || !matchesTags(n, search.tags))) continue;
+    if (search?.titlePattern) {
+      const row = searchResult(n, search, event => selectRow(k, event.currentTarget), k === id);
+      bindNote(row, row.querySelector('b').parentElement, k);
+      list.append(row);
       continue;
     }
     const btn = document.createElement('button');
@@ -151,17 +173,28 @@ function render(matches) {
     if (k === id) row.className = 'active';
     list.append(row);
   }
-  list.scrollTop = scroll;
   const total = list.children.length;
+  // Full-text search can finish asynchronously. Focus the newly rendered row by ID.
+  const target = focusAfterDelete && focusAfterDelete === id
+    ? list.querySelector('.active b, .selected b')?.closest('button') : null;
+  focusAfterDelete = null;
+  finishRemoval(list);
+  list.scrollTop = scroll;
+  if (target) {
+    target.focus({ preventScroll: true });
+    revealCurrentNote();
+  }
   $('count').textContent = q
     ? total + (total === 1 ? ' result' : ' results')
     : 'Notes · ' + total;
 }
-$('add').onclick = () => {
+window.createNote = () => {
+  if (!ready || standalone || document.body.inert || document.querySelector('dialog[open]')) return;
+  document.activeElement?.blur();
   add();
   save();
 };
-$('sync').onclick = () => sync();
+$('newNote').onclick = window.createNote;
 imageCaret(edit);
 const clearImage = imageResize(edit, save);
 const dateFormat = new Intl.DateTimeFormat('en-US', {
@@ -223,7 +256,7 @@ function showOverview(refreshList = true) {
     revealCurrentNote();
   }, label => {
     showSidebar(true);
-    $('search').value = '#' + label;
+    $('search').value = tagQuery(label);
     render();
   });
   if (refreshList) render();
@@ -521,7 +554,8 @@ edit.onpaste = (e) => {
     document.execCommand('insertHTML', false, sanitize(html));
   else document.execCommand('insertText', false, e.clipboardData.getData('text/plain'));
 };
-function dialog(label, fields, action, button = 'Insert') {
+function dialog(label, fields, action, button = 'Insert', kind = '') {
+  modal.dataset.kind = kind;
   $('label').textContent = label;
   $('fields').innerHTML = fields;
   for (const field of $('fields').querySelectorAll('input,textarea')) {
@@ -545,15 +579,27 @@ function confirmDelete(key) {
     '',
     () => {
       if (!notes[key] || notes[key].deleted) return;
+      const list = $('list');
+      // Capture the visible order before removing anything, ignoring rows still fading out.
+      const rows = Array.from(list.children).filter(row => !row.inert);
+      const index = rows.findIndex(row => row.dataset.key === key);
+      const neighbor = index >= 0 ? rows[index + 1] || rows[index - 1] : null;
+      if (index >= 0) animateRemoval(list, rows[index], index);
       notes[key] = { deleted: true, time: Date.now() };
       send('save', { notes: { [key]: notes[key] } });
       if (standalone) return;
       if (!id) return showOverview();
       if (id !== key) return render();
-      if (live().length) select(live()[0]);
-      else add();
+      if (neighbor) {
+        focusAfterDelete = neighbor.dataset.key;
+        select(focusAfterDelete);
+      } else if ($('search').value.trim()) {
+        id = null;
+        showOverview();
+      } else add();
     },
     'Delete',
+    'delete-note',
   );
 }
 const folderSync = () =>

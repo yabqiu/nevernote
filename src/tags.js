@@ -116,8 +116,9 @@ function tagOptions(input, list, existing, commit, excluded, search = false) {
   function suggest() {
     close();
     const raw = input.value.trim().toLowerCase();
-    if (search && !raw.startsWith('#')) return;
-    const q = search ? raw.slice(1).trim() : raw;
+    const token = search && trailingTag(input.value);
+    if (search && !token) return;
+    const q = search ? token[1].toLowerCase() : raw;
     const used = new Set(excluded().map((t) => t.toLowerCase()));
     const counts = new Map();
     for (const value of existing()) {
@@ -176,11 +177,21 @@ function tagOptions(input, list, existing, commit, excluded, search = false) {
   };
 }
 
+export function tagQuery(tag) {
+  return /\s/.test(tag) ? '#"' + tag + '"' : '#' + tag;
+}
+
+function trailingTag(value) {
+  return /(?:^|\s)#([^\s"]*)$/.exec(value);
+}
+
 export function searchTags(existing, render) {
   const input = document.getElementById('search');
   const list = document.getElementById('searchTags');
   function choose(tag) {
-    input.value = '#' + tag;
+    const token = trailingTag(input.value);
+    if (!token) return;
+    input.value = input.value.slice(0, -token[1].length - 1) + tagQuery(tag);
     close();
     render();
   }

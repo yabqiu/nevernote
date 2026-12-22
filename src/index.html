@@ -138,10 +138,37 @@
       padding: 5px 4px;
       margin-left: -4px;
       color: var(--ui-muted, #616e89);
-      text-transform: uppercase;
       font: 600 11px system-ui;
       letter-spacing: 1.6px;
     }
+    #railTools {display:flex; justify-content:space-between; align-items:center; border-top:1px solid var(--ui-line,#dce2ef); padding-top:8px; gap:4px}
+    #railTools button {display:flex; align-items:center; gap:6px; font-size:12px; border:0; padding:6px; color:var(--ui-muted,#616e89); background:transparent; white-space:nowrap}
+    #railTools button:hover {background:var(--ui-hover,#e9edff)}
+    #syncState {overflow:hidden}
+    #syncState span {overflow:hidden; text-overflow:ellipsis}
+    #syncState::before {content:''; width:7px; height:7px; border-radius:50%; background:#9299aa; flex:none}
+    #syncState[data-state="ok"]::before {background:#29916d}
+    #syncState[data-state="pending"]::before {background:#d39725}
+    #syncState[data-state="busy"]::before {background:var(--ui-accent,#5055ca)}
+    #syncState[data-state="error"]::before {background:#c13a46}
+    #syncDetails {display:grid; grid-template-columns:auto 1fr; gap:5px 14px; padding:10px 12px; border-radius:8px; background:var(--ui-rail,#f5f7fc); font-size:12px; margin:0 0 10px}
+    #syncDetails dt {color:var(--ui-muted,#616e89)}
+    #syncDetails dd {margin:0; text-align:right}
+    #trashPanel {width:min(600px,92vw)}
+    #trashPanel h2, #exportPanel h2 {margin:0}
+    #trashRows {overflow:auto; max-height:55vh; margin:16px 0; color:var(--ui-muted,#616e89)}
+    #trashRows>div {display:grid; grid-template-columns:minmax(0,1fr) auto auto; gap:8px; align-items:center; padding:12px 0; border-bottom:1px solid var(--ui-line,#dce2ef)}
+    #trashRows b {color:var(--ui-text,#242942); font-weight:500}
+    #trashRows small {margin-top:3px}
+    #trashPanel button {font-size:13px; padding:6px 9px}
+    #purgeTitle {overflow-wrap:anywhere}
+    button.danger {color:#b43747}
+    #exportPanel {width:min(440px,92vw)}
+    #exportPanel label {display:block; margin-top:14px}
+    #exportPanel select {width:100%; margin-top:8px}
+    #exportDestination {display:flex;align-items:center;gap:12px;margin-top:16px}
+    #exportPath {flex:1;min-width:0;overflow-wrap:anywhere;font-size:13px;color:var(--ui-muted,#616e89)}
+    #exportPanel p, #exportReport {overflow-wrap:anywhere; font-size:13px; color:var(--ui-muted,#616e89)}
     #list {
       overflow: auto;
       flex: 1;
@@ -953,6 +980,37 @@
     #vaultDialog footer {display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
     #vaultDialog output, #securityPanel output, #syncPanel output {display:block; font-size:13px; margin:10px 0; overflow-wrap:anywhere}
     #vaultError {color:#b23742}
+    #vaultDialog:not(.unlock) .unlockArt {display:none}
+    #vaultDialog.unlock::backdrop {background:#f5f7fc}
+    #vaultDialog.unlock[open] {
+      --ink:var(--ui-accent,#5055ca);
+      display:flex; inset:0; margin:0; padding:20px; box-sizing:border-box;
+      width:100%; height:100%; max-width:none; max-height:none;
+      border-radius:0; overflow:auto;
+      background:
+        radial-gradient(ellipse at 77% 29%, #fff3dccc, transparent 37%),
+        linear-gradient(155deg, var(--ui-active,#e2e8ff), #fff 59%, var(--ui-rail,#f5f7fc));
+    }
+    .unlockLandscape {
+      position:absolute; bottom:0; left:0; width:100%; height:65%;
+      color:var(--ink); pointer-events:none;
+    }
+    .unlock #vaultForm {
+      position:relative; margin:auto; width:min(384px,100%); flex:none;
+      box-sizing:border-box; padding:clamp(20px,4vw,34px);
+      border-radius:20px; background:#fff;
+      box-shadow:0 24px 70px #192d5117,0 3px 10px #192d5109;
+    }
+    .unlockMark {
+      display:block; margin:0 auto 16px; padding:11px; border-radius:14px;
+      color:white; background:var(--ink); box-sizing:content-box;
+    }
+    #vaultDialog.unlock h2 {text-align:center; font-size:22px; margin-bottom:24px}
+    #vaultDialog.unlock input[type=password] {margin:7px 0 0; padding:10px; border-radius:9px}
+    .unlock #useRecovery {color:var(--ink); background:none; border:none; padding:2px 0; font-size:13px}
+    .unlock #useRecovery:hover {text-decoration:underline}
+    .unlock #vaultSubmit {width:100%; padding:10px; border-radius:9px; font-weight:600}
+    #vaultDialog.unlock #vaultError:empty {display:none}
     #preferences #s3Fields input {width:64%;margin:0; font-size:13px;padding:6px}
     #s3Fields button {margin-top:8px}
     #syncToast {
@@ -973,6 +1031,24 @@
     #s3Fields small {display:block;margin-top:6px;color:var(--ui-muted,#616e89)}
     #s3Fields[aria-busy="true"] {opacity:.75}
     #preferences:has(#syncPanel:not([hidden])) {height:min(600px,92vh)}
+    #preferences:has(#backupPanel:not([hidden])) {height:min(735px,92vh)}
+    #backupPanel {min-width:0}
+    #backupOptions {display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:20px;border-bottom:1px solid var(--ui-line,#edf0f6)}
+    #preferences #backupOptions label {justify-content:flex-start;border:0;gap:8px;overflow-wrap:anywhere}
+    #backupOptions input {flex:none}
+    #backupPanel small,#backupMessage {font-size:12px;line-height:1.45;white-space:normal;overflow-wrap:anywhere;color:var(--ui-muted,#616e89)}
+    #backupLocation {min-width:0;padding:9px 0}
+    #backupChoose {flex:none}
+    #backupPanel h4 {margin:16px 0 4px}
+    #backupRetention {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:8px}
+    #preferences #backupRetention label {display:grid;gap:4px;grid-template-columns:minmax(0,1fr);border:0;font-size:13px}
+    #backupRetention input {width:100%;min-width:0;padding:6px}
+    #backupSummary {display:grid;grid-template-columns:auto 1fr;gap:6px;margin:14px 0;padding:12px;border-radius:9px;background:var(--ui-rail,#f5f7fc);font-size:13px}
+    #backupSummary span:nth-child(even) {text-align:right}
+    #backupButtons {display:flex;gap:8px;flex-wrap:wrap}
+    #backupMessage {display:block;margin-top:8px}
+    #backupWarning {background:#fff3d8;color:#82460a;border-radius:7px;padding:9px 12px;font-size:13px;line-height:1.45;margin-top:6px}
+    #backupMessage.error {color:#ab3544}
     #preferences #s3Hint {margin-bottom:8px}
     #preferences {
       width: min(740px, 95vw);
@@ -1610,10 +1686,10 @@
       <select id="winFile" aria-label="File">
         <option value="">File</option>
         <option value="new">New Note</option>
-        <option value="import">Import Markdown…</option>
+        <option value="import">Import…</option>
+        <option value="export">Export…</option>
         <option value="open">Open Database…</option>
         <option value="default">Open Default Database</option>
-        <option value="backup">Back Up Database…</option>
       </select>
       <button id="winSettings">Settings</button>
     </div>
@@ -1645,6 +1721,10 @@
       <select id="listSort" aria-label="Sort notes" title="Sort notes"></select>
     </header>
     <div id="list"></div>
+    <footer id="railTools">
+      <button id="openTrash"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></svg>Trash <span id="trashCount"></span></button>
+      <button id="syncState" title="Sync status"><span>Local only</span></button>
+    </footer>
   </aside>
   <section id="overview" tabindex="-1" aria-label="Notes overview" hidden>
     <div>
@@ -1654,7 +1734,7 @@
         <div><dt>Unique tags</dt><dd id="totalTags"></dd></div>
         <div><dt>Untagged notes</dt><dd id="untaggedNotes"></dd></div>
       </dl>
-      <p id="emptyOverview">Press ⌘N to create a note or choose File → Import Markdown to get started.</p>
+      <p id="emptyOverview">Press ⌘N to create a note or choose File → Import… to get started.</p>
       <div id="overviewLists">
         <section><h2>Recent notes</h2><div id="recentNotes"></div></section>
         <section><h2>Top tags</h2><div id="topTags"></div></section>
@@ -1713,6 +1793,9 @@
             value="#ffe185"
             aria-label="Text background color"
         /></label>
+        <button id="checkboxTool" title="Checkbox" aria-label="Checkbox">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="m7 12 3 3 7-7"/></svg>
+        </button>
         <span class="listPicker" title="List style">
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M9 5h12M9 12h12M9 19h12" />
@@ -1769,8 +1852,8 @@
       </nav>
       <header>
         <div id="noteDates">
-          <span>Created <time id="createdAt"></time></span
-          ><span>Last modified <time id="modifiedAt"></time></span>
+          <span>Created <time id="createdAt"></time></span>
+          <span>Last modified <time id="modifiedAt"></time></span>
         </div>
         <span id="state">Loading…</span>
       </header>
@@ -1792,7 +1875,7 @@
         autocapitalize="off"
         autocorrect="off"
         spellcheck="false"
-        placeholder="Find a block…"
+        placeholder="Search commands…"
         aria-label="Find a block"
       />
       <div id="choices"></div>
@@ -1944,11 +2027,15 @@
         </button>
         <button id="importTab" role="tab" aria-controls="importPanel" aria-selected="false" tabindex="-1">
           <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>
-          Import Markdown
+          Import
         </button>
         <button id="securityTab" role="tab" aria-controls="securityPanel" aria-selected="false" tabindex="-1">
           <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="10" width="16" height="12" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3m-5 4v4"/></svg>
           Security
+        </button>
+        <button id="backupTab" role="tab" aria-controls="backupPanel" aria-selected="false" tabindex="-1">
+          <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l3 2"/></svg>
+          Backup
         </button>
         <button id="syncTab" role="tab" aria-controls="syncPanel" aria-selected="false" tabindex="-1">
           <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10a8 8 0 0 1 14-3l2 2m0-5v5h-5M20 14a8 8 0 0 1-14 3l-2-2m0 5v-5h5"/></svg>
@@ -2012,8 +2099,8 @@
         >
       </section>
       <section id="importPanel" role="tabpanel" aria-labelledby="importTab" hidden>
-        <h3 id="importHeading">Import Markdown</h3>
-        <p>These tags are added to each imported note. Separate tags with commas or leave the field empty.</p>
+        <h3 id="importHeading">Import</h3>
+        <p>Only Markdown files are supported. Enter comma-separated tags to add to each imported note, or leave the field empty.</p>
         <label>Default additional tags
           <input id="defaultImportTags" type="text" placeholder="Comma-separated tags"
             autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
@@ -2026,14 +2113,49 @@
           <button class="primary" id="enableVault">Enable encryption…</button>
         </div>
         <div id="secureDb" hidden>
-          <p>Encrypted with SQLCipher. Keep the .nnkeys file beside the database. Use File → Back Up Database for a portable encrypted copy.</p>
+          <p>Encrypted with SQLCipher. Keep the .nnkeys file beside the database. For an encrypted copy, leave Unencrypted backups off in Settings → Backup.</p>
           <p>Enter your master password each time you open this database.</p>
           <button id="changeVault">Change master password…</button>
         </div>
         <output id="securityResult" aria-live="polite"></output>
       </section>
+      <section id="backupPanel" role="tabpanel" aria-labelledby="backupTab" hidden>
+        <h3>Backup</h3>
+        <p>These settings apply only to this database on this computer. Backups include attachments and Trash and use the database’s encryption by default.</p>
+        <div id="backupOptions">
+          <label><input type="checkbox" id="backupPlain" aria-describedby="backupWarning">Unencrypted backups (.db)</label>
+          <label><input type="checkbox" id="backupEnabled">Automatic backup</label>
+        </div>
+        <div id="backupWarning" role="status" hidden>Anyone with the file can read your notes without a password. Applies to automatic backups and Back Up Now.</div>
+        <label>Frequency<select id="backupFrequency">
+          <option value="hourly">Hourly</option><option value="daily">Daily</option>
+          <option value="weekly">Weekly</option><option value="monthly">Monthly</option>
+        </select></label>
+        <div class="syncRow"><div id="backupLocation">Backup folder<small id="backupFolder"></small></div>
+          <button id="backupChoose">Choose…</button></div>
+        <button id="backupDefault" hidden>Use default folder</button>
+        <h4>Retention</h4>
+        <div id="backupRetention">
+          <label>Recent<input type="number" id="backupRecent" min="1" max="365" required></label>
+          <label>Weekly<input type="number" id="backupWeekly" min="0" max="52" required></label>
+          <label>Monthly<input type="number" id="backupMonthly" min="0" max="120" required></label>
+        </div>
+        <small>Keep the latest copies plus one per week and month. Set weekly or monthly to 0 to disable. Cleanup runs after a successful backup.</small>
+        <div id="backupSummary"><strong>Last backup</strong><span id="backupLast">Never</span>
+          <span>Latest size</span><span id="backupSize">—</span>
+          <span>Saved copies</span><span id="backupCount">0</span></div>
+        <div id="backupButtons"><button id="backupNow" class="primary">Back Up Now</button>
+          <button id="backupOpen">Open Folder</button></div>
+        <output id="backupMessage" role="status"></output>
+      </section>
       <section id="syncPanel" role="tabpanel" aria-labelledby="syncTab" hidden>
         <h3 id="syncHeading">Sync</h3>
+        <dl id="syncDetails">
+          <dt>Status</dt><dd id="syncDescription">Local only</dd>
+          <dt>Last successful sync</dt><dd id="lastSync">Never</dd>
+          <dt>Next sync</dt><dd id="nextSync">Off</dd>
+          <dt>Pending changes</dt><dd id="pendingSync">—</dd>
+        </dl>
         <div id="s3Fields">
           <p id="s3Hint">Enable encryption in Security to sync, or restore an existing S3 vault into an empty database.</p>
           <label>S3 Path<input id="s3Path" placeholder="s3://my-bucket/notes" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
@@ -2082,7 +2204,18 @@
     </div>
   </dialog>
   <dialog id="vaultDialog" aria-labelledby="vaultTitle">
+    <svg class="unlockArt unlockLandscape" aria-hidden="true" viewBox="0 0 1440 600" preserveAspectRatio="none" fill="currentColor">
+      <path opacity=".055" d="M0 60 Q180 95 410 260 T950 245 T1440 90 V600 H0Z"/>
+      <path opacity=".075" d="M0 195 C310 200 360 455 815 315 S1220 195 1440 265 V600 H0Z"/>
+      <path opacity=".095" d="M0 245 C200 280 350 510 830 405 S1220 265 1440 195 V600 H0Z"/>
+      <path opacity=".12" d="M0 455 C470 210 800 660 1440 340 V600 H0Z"/>
+      <path opacity=".14" d="M0 500 C510 680 1010 315 1440 480 V600 H0Z"/>
+    </svg>
     <form id="vaultForm" autocomplete="off">
+      <svg class="unlockArt unlockMark" aria-hidden="true" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+        <rect x="4" y="10" width="16" height="11" rx="3"/>
+        <path d="M7 10V8a5 5 0 0 1 10 0v2M12 15v2"/>
+      </svg>
       <h2 id="vaultTitle"></h2>
       <p id="restoreHint" hidden>Enter the master password for the S3 vault. If this database is encrypted or contains notes, Nevernote will restore into a separate database. To update this database, use Sync now.</p>
       <label id="oldRow">Master password<input id="vaultOld" type="password"></label>
@@ -2100,6 +2233,37 @@
       <output id="vaultError" role="alert"></output>
       <footer><button type="button" id="vaultCancel">Cancel</button><button class="primary" id="vaultSubmit">Unlock</button></footer>
     </form>
+  </dialog>
+  <dialog id="trashPanel" aria-labelledby="trashHeading">
+    <header><h2 id="trashHeading">Trash</h2><button id="closeTrash" aria-label="Close trash">×</button></header>
+    <div id="trashRows"></div>
+    <button id="emptyTrash" class="danger">Empty Trash…</button>
+  </dialog>
+  <dialog id="purgeDialog" aria-labelledby="purgeTitle">
+    <h2 id="purgeTitle"></h2>
+    <p>This cannot be undone. The deletion will sync to your other devices.</p>
+    <header><button autofocus id="purgeCancel">Cancel</button><button id="purgeConfirm" class="danger">Delete forever</button></header>
+  </dialog>
+  <dialog id="exportPanel" aria-labelledby="exportHeading">
+    <h2 id="exportHeading">Export notes</h2>
+    <p>Save notes directly in the selected folder using their titles. Duplicate names get a number. Exported files and attachments are not encrypted.</p>
+    <label>Format<select id="exportFormat">
+      <option value="md">Markdown (.md)</option>
+      <option value="html">HTML (.html)</option>
+      <option value="pdf">PDF (.pdf)</option>
+    </select></label>
+    <label>Notes<select id="exportScope">
+      <option value="current">Current note</option>
+      <option value="results">Current search results</option>
+      <option value="all">All notes (excluding Trash)</option>
+    </select></label>
+    <p id="pdfHint" hidden>PDF uses a local copy of Chrome or Edge. Attachments are saved alongside each PDF.</p>
+    <div id="exportDestination">
+      <span id="exportPath" aria-live="polite">No folder selected</span>
+      <button id="chooseExportFolder">Choose folder…</button>
+    </div>
+    <p id="exportReport" role="status"></p>
+    <header><button id="cancelExport">Cancel</button><button id="startExport" class="primary" disabled>Export</button></header>
   </dialog>
   <dialog id="modal">
     <h2 id="label"></h2>

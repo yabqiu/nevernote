@@ -7,7 +7,10 @@ use serde_json::Value;
 #[cfg(test)]
 use serde_json::json;
 use std::{fs, io::Write, path::Path};
+mod backup;
 mod desktop;
+mod export;
+mod window_memory;
 mod formatter;
 mod import_images;
 mod s3;

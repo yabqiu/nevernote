@@ -13,6 +13,7 @@ use tao::{
 
 enum Message {
     AutoSync,
+    BackupDone(PathBuf, Result<(), String>),
     SyncProgress(Value),
     S3Done(bool, Value, Result<crate::s3::Outcome, String>),
     Database(DatabaseAction),
@@ -21,10 +22,14 @@ enum Message {
     Settings,
     NewNote,
     ImportMarkdown,
+    ExportMarkdown,
+    PdfReady(WindowId, PathBuf, Result<bool, String>),
     MarkdownDrop(WindowId, Vec<PathBuf>),
     MarkdownHover(WindowId, bool),
 }
 struct View {
+    export: Option<tempfile::TempDir>,
+    export_folder: Option<PathBuf>,
     web: wry::WebView,
     window: Window,
     note: Option<String>,
@@ -39,19 +44,32 @@ impl View {
     }
 
     fn create(
+        memory: &crate::window_memory::WindowMemory,
         events: &EventLoopWindowTarget<Message>,
         proxy: EventLoopProxy<Message>,
         note: Option<String>,
         title: &str,
     ) -> Result<Self, String> {
-        let window = WindowBuilder::new()
-            .with_title(title)
-            .with_inner_size(tao::dpi::LogicalSize::new(
-                if note.is_some() { 840 } else { 1120 },
-                760,
-            ))
-            .build(events)
-            .map_err(|e| e.to_string())?;
+        let builder =
+            WindowBuilder::new()
+                .with_title(title)
+                .with_inner_size(tao::dpi::LogicalSize::new(
+                    if note.is_some() { 840 } else { 1120 },
+                    760,
+                ));
+        let (builder, position) = memory.restore(events, note.as_deref(), builder);
+        let window = builder.build(events).map_err(|e| e.to_string())?;
+        #[cfg(target_os = "macos")]
+        let restored = crate::window_memory::restore_native(&window, note.as_deref());
+        #[cfg(not(target_os = "macos"))]
+        let restored = false;
+        // On macOS the builder positions the content rect, not the title bar.
+        if let Some(position) = position.filter(|_| !restored) {
+            window.set_outer_position(position);
+        }
+        if !restored && memory.maximized(note.as_deref()) {
+            window.set_maximized(true);
+        }
         let id = window.id();
         let drag_proxy = proxy.clone();
         let dragging = std::cell::Cell::new(false);
@@ -130,7 +148,13 @@ impl View {
             })
             .build(&window)
             .map_err(|e| e.to_string())?;
-        Ok(Self { web, window, note })
+        Ok(Self {
+            web,
+            window,
+            note,
+            export: None,
+            export_folder: None,
+        })
     }
     fn receive(&self, reply: &Value) {
         let _ = self.web.evaluate_script(&format!("receive({reply})"));
@@ -170,12 +194,27 @@ pub fn run(default_path: PathBuf) {
         .unwrap_or_else(|| "Nevernote".into());
     let mut syncing = 0usize;
     let mut reschedule = false;
+    let mut backup_tick: Option<Instant> = None;
+    let mut backup_busy = false;
+    let mut backup_error: Option<String> = None;
     let mut timer: Option<(Instant, Duration, Value)> = None;
     let mut progress: Option<Value> = None;
     let mut new_note_on_load = None;
+    let mut overview = (std::collections::HashSet::<String>::new(), None::<i64>);
+    let schedule = |due: Option<Instant>| {
+        let next = due.map(|d| {
+            (std::time::UNIX_EPOCH.elapsed().unwrap_or_default()
+                + d.saturating_duration_since(Instant::now()))
+            .as_millis() as u64
+        });
+        json!({"op":"s3Schedule","data":{"active":due.is_some(),"nextAt":next}})
+    };
+    let status = |pending: usize, last: Option<i64>| json!({"op":"s3Status","data":{"pending":pending,"lastSync":last}});
+    let mut memory =
+        crate::window_memory::WindowMemory::new(default_path.with_file_name("windows.json"));
     let events = EventLoopBuilder::<Message>::with_user_event().build();
     let proxy = events.create_proxy();
-    let main = View::create(&events, proxy.clone(), None, &title).unwrap();
+    let main = View::create(&memory, &events, proxy.clone(), None, &title).unwrap();
     let mut views = HashMap::from([(main.window.id(), main)]);
     let mut import_files = HashMap::new();
     let mut store = super::storage::Store::default();
@@ -191,7 +230,7 @@ pub fn run(default_path: PathBuf) {
                 Some((Instant::now()+interval,interval,msg))
             });
             for view in views.values(){
-                view.receive(&json!({"op":"s3Schedule","data":{"active":timer.is_some()}}));
+                view.receive(&schedule(timer.as_ref().map(|t| t.0)));
             }
         }
         *flow = if let Some((due,interval,_))=timer.as_mut(){
@@ -201,6 +240,44 @@ pub fn run(default_path: PathBuf) {
             }
             ControlFlow::WaitUntil(*due)
         }else{ControlFlow::Wait};
+        if let Some(due)=backup_tick {
+            if Instant::now()>=due {
+                backup_tick=Some(Instant::now()+Duration::from_secs(60));
+                if !backup_busy && syncing==0 {
+                    if let Some(id)=views.keys().next(){
+                        let _=proxy.send_event(Message::Request(*id,json!({"op":"backupTick"})));
+                    }
+                }
+            }
+            let next=backup_tick.unwrap();
+            if !matches!(*flow, ControlFlow::WaitUntil(other) if other < next) {
+                *flow=ControlFlow::WaitUntil(next);
+            }
+        }
+        if let Event::WindowEvent {window_id, event, ..} = &event {
+            if matches!(event, WindowEvent::Moved(_) | WindowEvent::Resized(_) | WindowEvent::CloseRequested | WindowEvent::Focused(false)) {
+                if let Some(v) = views.get(window_id) {
+                    memory.capture(v.note.as_deref(), &v.window);
+                }
+                if matches!(event, WindowEvent::CloseRequested | WindowEvent::Focused(false)) {memory.flush();}
+            }
+        }
+        if let Some(due) = memory.deadline {
+            if Instant::now() >= due {
+                memory.flush();
+            } else if let ControlFlow::WaitUntil(other) = *flow {
+                *flow = ControlFlow::WaitUntil(due.min(other));
+            } else {
+                *flow = ControlFlow::WaitUntil(due);
+            }
+        }
+        if matches!(event, Event::LoopDestroyed) {
+            for v in views.values() {
+                memory.capture(v.note.as_deref(), &v.window);
+            }
+            memory.flush();
+            return;
+        }
         let event=match event{
             Event::UserEvent(Message::AutoSync)=>{
                 let Some((_,_,msg))=&timer else{return};
@@ -214,14 +291,7 @@ pub fn run(default_path: PathBuf) {
             #[cfg(target_os = "macos")]
             Event::NewEvents(tao::event::StartCause::Init) => return set_dock_icon(),
             Event::UserEvent(Message::Database(action)) => {
-                let Some(file) = database_path(action, &default_path,store.1.is_some()) else { return };
-                if matches!(action, DatabaseAction::Backup) {
-                    match store.backup(&file) {
-                        Ok(()) => database_alert("Backup saved", &file.display().to_string(), false),
-                        Err(e) => database_alert("Backup failed", &e.to_string(), false),
-                    };
-                    return;
-                }
+                let Some(file) = database_path(action, &default_path) else { return };
                 if syncing > 0 {
                     database_alert("Sync in progress", "Try again when sync finishes.", false);
                     return;
@@ -251,7 +321,7 @@ pub fn run(default_path: PathBuf) {
                 };
                 if !database_alert("Switch databases?", &format!("{}\n\nCurrent note windows will close. Finish any open dialogs first. Edits will be saved directly to this file. External files must be reopened manually after restarting.",file.display()), true) {return;}
                 let title = Catalog::read(&default_path).map(|catalog|catalog.title(&file)).unwrap_or_else(|_|"Nevernote".to_owned());
-                match View::create(target,proxy.clone(),None,&title) {
+                match View::create(&memory, target,proxy.clone(),None,&title) {
                     Ok(main) => {
                         views = HashMap::from([(main.window.id(),main)]);
                         import_files.clear();
@@ -259,6 +329,8 @@ pub fn run(default_path: PathBuf) {
                             if let Err(e)=catalog.activate(&file){database_alert("Cannot remember database",&e.to_string(),false);}
                         }
                         timer=None;
+                        backup_tick=None;
+                        backup_error=None;
                         path = file;
                         store = next;
                     }
@@ -280,13 +352,21 @@ pub fn run(default_path: PathBuf) {
                 } else {
                     // Only standalone note windows remain. Load the database before creating.
                     let title = if path == default_path { "Nevernote".to_owned() } else { format!("Nevernote — {}", path.display()) };
-                    match View::create(target, proxy.clone(), None, &title) {
+                    match View::create(&memory, target, proxy.clone(), None, &title) {
                         Ok(main) => {
                             new_note_on_load = Some(main.window.id());
                             views.insert(main.window.id(), main);
                         }
                         Err(e) => { database_alert("Cannot open window", &e, false); }
                     }
+                }
+                return;
+            }
+            Event::UserEvent(Message::ExportMarkdown) => {
+                if let Some(v) = views.values().find(|v| v.window.is_focused())
+                    .or_else(|| views.values().find(|v| v.note.is_none())) {
+                    v.reveal();
+                    let _ = v.web.evaluate_script("window.openMarkdownExport?.()");
                 }
                 return;
             }
@@ -345,6 +425,16 @@ pub fn run(default_path: PathBuf) {
                 }
                 return;
             }
+            Event::UserEvent(Message::BackupDone(source,result))=>{
+                backup_busy=false;
+                if source==path {backup_error=result.err();}
+                if backup_tick.is_some() {
+                    if let Some(id)=views.keys().next(){
+                        let _=proxy.send_event(Message::Request(*id,json!({"op":"backupStatus"})));
+                    }
+                }
+                return;
+            }
             Event::UserEvent(Message::SyncProgress(update))=>{
                 for view in views.values(){view.receive(&update)}
                 progress=Some(update);
@@ -355,12 +445,13 @@ pub fn run(default_path: PathBuf) {
                 progress=None;
                 syncing -= 1;
                 let reply = match result.and_then(|out| {
-                    let downloaded=out.changes.as_object().unwrap().len()-out.conflicts;
+                    let deletions = out.deletions;
+                    let downloaded = out.changes.as_object().unwrap().len() - out.conflicts - deletions.received;
                     if separate {
                         let restore = || -> crate::vault::Result<_> {
                             let (file, next) = store.restore_separately(&default_path, cfg, out)?;
                             let mut catalog = Catalog::read(&default_path)?;
-                            let main = View::create(target, proxy.clone(), None, &catalog.title(&file))?;
+                            let main = View::create(&memory, target, proxy.clone(), None, &catalog.title(&file))?;
                             catalog.activate(&file)?;
                             Ok((file,next,main))
                         };
@@ -368,19 +459,21 @@ pub fn run(default_path: PathBuf) {
                         views = HashMap::from([(main.window.id(),main)]);
                         import_files.clear();
                         store = next;
+                        backup_tick=None;
+                        backup_error=None;
                         path = file;
                         timer = None;
-                        return Ok((0,downloaded,0,json!({})));
+                        return Ok((0,downloaded,0,deletions,json!({})));
                     }
                     let uploaded = out.uploaded;
                     let conflicts=out.conflicts;
 
                     store
                         .finish_sync(&path, cfg, out)
-                        .map(|updates| (uploaded, downloaded, conflicts, updates))
+                        .map(|updates| (uploaded, downloaded, conflicts, deletions, updates))
                         .map_err(|e| e.to_string())
                 }) {
-                    Ok((uploaded, downloaded, conflicts, updates)) => {
+                    Ok((uploaded, downloaded, conflicts, deletions, updates)) => {
                         let count = updates.as_object().unwrap().len();
                         if count > 0 {
                             let script = format!("window.noteChanges?.({updates})");
@@ -396,12 +489,29 @@ pub fn run(default_path: PathBuf) {
                                 true
                             });
                         }
-                        json!({"op":"s3Done","security":store.status(),"data":{"uploaded":uploaded,"downloaded":downloaded,"conflicts":conflicts}})
+                        json!({"op":"s3Done","security":store.status(),"data":{"uploaded":uploaded,"downloaded":downloaded,"conflicts":conflicts,"deletionsSent":deletions.sent,"deletionsReceived":deletions.received}})
                     }
                     Err(error) => json!({"op":"s3Done","security":store.status(),"error":error}),
                 };
+                if reply["error"].is_null() {
+                    overview = store.sync_overview().unwrap_or_default();
+                }
                 for view in views.values() {
-                    view.receive(&reply)
+                    view.receive(&reply);
+                    view.receive(&status(overview.0.len(),overview.1));
+                }
+                return;
+            }
+            Event::UserEvent(Message::PdfReady(id,dir,result)) => {
+                let Some(view)=views.get_mut(&id) else {return};
+                // Ignore a cancelled batch even if another export has already started.
+                if view.export.as_ref().map(|d|d.path())!=Some(dir.as_path()) {return}
+                match result.and_then(|last| crate::export::finish(&mut view.export,last).map_err(|e|e.to_string())) {
+                    Ok(data)=>view.receive(&json!({"op":"exportResult","data":data})),
+                    Err(error)=>{
+                        view.export=None;
+                        view.receive(&json!({"op":"exportResult","error":error}))
+                    }
                 }
                 return;
             }
@@ -410,11 +520,88 @@ pub fn run(default_path: PathBuf) {
                 let operation = msg["op"].clone();
                 let op = operation.as_str().unwrap_or_default();
 
+                if op.starts_with("backup") {
+                    let result=(||->crate::vault::Result<Option<Value>>{
+                        store.check_unlocked(&path)?;
+                        let mut plan=crate::backup::Backups::load(&default_path,&path)?;
+                        if backup_busy && op!="backupStatus" {return Ok(None)}
+                        if matches!(op,"backupNow"|"backupTick") {
+                            let force=op=="backupNow";
+                            let now=chrono::Local::now().timestamp_millis();
+                            if !force && !plan.due(now){return Ok(None)}
+                            let status=plan.status();
+                            let source=path.clone();
+                            let vault=store.1.clone();
+                            let proxy=proxy.clone();
+                            backup_busy=true;
+                            backup_error=None;
+                            std::thread::spawn(move || {
+                                let result=crate::storage::Store::backup_reader(&source,vault)
+                                    .and_then(|db|plan.run(&db,now))
+                                    .map_err(|e|e.to_string());
+                                let _=proxy.send_event(Message::BackupDone(source,result));
+                            });
+                            return Ok(Some(status));
+                        } else if op!="backupStatus" {
+                            plan.configure(&msg)?;
+                            backup_error=None;
+                            if matches!(op,"backupSettings"|"backupChoose"|"backupDefault"|"backupReset") {
+                                backup_tick=Some(Instant::now()+Duration::from_secs(5));
+                            }
+                        }
+                        Ok(Some(plan.status()))
+                    })();
+                    let data=match result {
+                        Ok(None)=>return,
+                        Ok(Some(data))=>data,
+                        Err(e)=>{backup_error=Some(e.to_string());Value::Null}
+                    };
+                    let reply=json!({"op":"backupStatus","data":data,"busy":backup_busy,"error":backup_error});
+                    for view in views.values(){view.receive(&reply)}
+                    return;
+                }
+                if matches!(op,"exportFolder"|"exportClose"|"exportBegin"|"exportNote"|"exportCancel") {
+                    let view = views.get_mut(&id).unwrap();
+                    if op == "exportClose" {
+                        view.export = None;
+                        view.export_folder = None;
+                        return;
+                    }
+                    if op == "exportFolder" {
+                        if view.export.is_some() {return;}
+                        if let Some(dir) = crate::export::folder("Choose the folder where unencrypted files will be saved.") {view.export_folder = Some(dir);}
+                        let path = view.export_folder.as_ref().map(|dir|dir.display().to_string());
+                        view.receive(&json!({"op":"exportResult","data":{"folder":path}}));
+                        return;
+                    }
+                    if op == "exportCancel" { view.export = None; return; }
+                    let unlocked=store.check_unlocked(&path);
+                    if unlocked.is_ok() && op=="exportNote" && msg["file"].as_str().is_some_and(|n|n.ends_with(".pdf")) {
+                        if let Some(session)=&view.export {
+                            let dir=session.path().to_owned();
+                            let proxy=proxy.clone();
+                            std::thread::spawn(move || {
+                                let result=crate::export::write_note(&dir,&msg).map(|_|msg["last"]==true).map_err(|e|e.to_string());
+                                let _=proxy.send_event(Message::PdfReady(id,dir,result));
+                            });
+                            return;
+                        }
+                    }
+                    let result = unlocked.and_then(|_| crate::export::handle(&mut view.export,view.export_folder.as_deref(),&msg));
+                    match result {
+                        Ok(data) => view.receive(&json!({"op":"exportResult","data":data})),
+                        Err(e) => {
+                            view.export=None;
+                            view.receive(&json!({"op":"exportResult","error":e.to_string()}))
+                        }
+                    }
+                    return;
+                }
                 if op.starts_with("s3") {
                     let prepare = (|| -> crate::vault::Result<bool> {
                         let mut catalog = Catalog::read(&default_path)?;
                         if op == "s3Refresh" {
-                            views[&id].receive(&json!({"op":"s3Schedule","data":{"active":timer.is_some()}}));
+                            views[&id].receive(&schedule(timer.as_ref().map(|t| t.0)));
                             views[&id].receive(
                                 &json!({"op":"s3State","data":catalog.state(&path,&store.status()["config"])}),
                             );
@@ -453,7 +640,9 @@ pub fn run(default_path: PathBuf) {
                     views[&id].receive(&json!({"op":"vaultStatus","security":store.status()}));
                 }
                 if op.starts_with("vault") {
-                    let result = if syncing > 0 {
+                    let result = if backup_busy && op=="vaultEnable" {
+                        Err("Wait for the database backup to finish.".into())
+                    } else if syncing > 0 {
                         Err("Wait for sync to finish.".into())
                     } else {
                         store.secure(&path, &msg)
@@ -470,6 +659,10 @@ pub fn run(default_path: PathBuf) {
                         Err(e) => json!({"op":op,"error":e.to_string(),"security":store.status()}),
                     };
                     views[&id].receive(&reply);
+                    if op=="vaultEnable" && reply["error"].is_null(){
+                        overview=store.sync_overview().unwrap_or_default();
+                        for view in views.values(){view.receive(&status(overview.0.len(),overview.1));}
+                    }
                     return;
                 }
                 if matches!(op, "s3SaveKeys" | "s3ForgetKeys") {
@@ -538,10 +731,14 @@ pub fn run(default_path: PathBuf) {
                             let proxy = proxy.clone();
                             let v = store.1.clone();
                             std::thread::spawn(move || {
-                                let report=|stage:&str,done:usize,total:usize|{
+                                let last_deletions = std::cell::Cell::new(crate::s3::Deletions::default());
+                                let report=|stage:&str,done:usize,total:usize,deletions:crate::s3::Deletions|{
                                     let step=(total/100).max(1);
-                                    if done%step==0||done==total{
-                                        let _=proxy.send_event(Message::SyncProgress(json!({"op":"s3Progress","data":{"stage":stage,"done":done,"total":total}})));
+                                    let previous = last_deletions.replace(deletions);
+                                    let first_deletion = (previous.sent == 0 && deletions.sent > 0)
+                                        || (previous.received == 0 && deletions.received > 0);
+                                    if first_deletion || done%step==0 || done==total {
+                                        let _=proxy.send_event(Message::SyncProgress(json!({"op":"s3Progress","data":{"stage":stage,"done":done,"total":total,"deletionsSent":deletions.sent,"deletionsReceived":deletions.received}})));
                                     }
                                 };
                                 let result=crate::s3::run(cfg.clone(),local,v,&msg,&report).map_err(|e|e.to_string());
@@ -562,7 +759,6 @@ pub fn run(default_path: PathBuf) {
                     let action = match msg["action"].as_str() {
                         Some("open") => DatabaseAction::Open,
                         Some("default") => DatabaseAction::Default,
-                        Some("backup") => DatabaseAction::Backup,
                         _ => return,
                     };
                     let _ = proxy.send_event(Message::Database(action));
@@ -609,6 +805,7 @@ pub fn run(default_path: PathBuf) {
                         return;
                     }
                     match View::create(
+                        &memory,
                         target,
                         proxy.clone(),
                         Some(key.to_owned()),
@@ -676,6 +873,22 @@ pub fn run(default_path: PathBuf) {
                 if reply["error"].is_null() {
                     let _ = view.web.evaluate_script("window.createNote?.()");
                 }
+            }
+        }
+        if reply["error"].is_null() {
+            let previous_pending=overview.0.len();
+            match reply["op"].as_str() {
+                Some("load") => {
+                    overview=store.sync_overview().unwrap_or_default();
+                    if backup_tick.is_none(){backup_tick=Some(Instant::now()+Duration::from_secs(5));}
+                },
+                Some("save") if store.1.is_some() => {
+                    if let Some(map)=changes.as_object(){ overview.0.extend(map.keys().cloned()); }
+                }
+                _=>{}
+            }
+            if reply["op"]=="load" || previous_pending!=overview.0.len() {
+                for view in views.values(){view.receive(&status(overview.0.len(),overview.1));}
             }
         }
         if reply["op"] == "setPreferences" && reply["data"].is_object() {
@@ -766,21 +979,22 @@ fn install_menu(
     file.addItem(&NSMenuItem::separatorItem(mtm));
     let open = add(&file, "Open Database…", sel!(openDatabase:), "o");
     let default_db = add(&file, "Open Default Database", sel!(defaultDatabase:), "");
-    let backup = add(&file, "Back Up Database…", sel!(backupDatabase:), "");
     unsafe {
         new_note.setTarget(Some(&target));
         open.setTarget(Some(&target));
         default_db.setTarget(Some(&target));
-        backup.setTarget(Some(&target));
     }
     file.addItem(&NSMenuItem::separatorItem(mtm));
     add(&file, "Close Window", sel!(performClose:), "w");
     file.addItem(&NSMenuItem::separatorItem(mtm));
-    let import = add(&file, "Import Markdown…", sel!(importMarkdown:), "i");
+    let import = add(&file, "Import…", sel!(importMarkdown:), "i");
+    let export = add(&file, "Export…", sel!(exportMarkdown:), "e");
+    export.setKeyEquivalentModifierMask(Flags::Command | Flags::Shift);
     import.setKeyEquivalentModifierMask(Flags::Command | Flags::Shift);
     unsafe {
         settings.setTarget(Some(&target));
         import.setTarget(Some(&target));
+        export.setTarget(Some(&target));
     }
     app_menu.addItem(&NSMenuItem::separatorItem(mtm));
     add(&app_menu, "Hide Nevernote", sel!(hide:), "h");
@@ -813,11 +1027,6 @@ objc2::define_class!(
       use objc2::DefinedClass;
       let _=self.ivars().send_event(Message::NewNote);
     }
-    #[unsafe(method(backupDatabase:))]
-    fn backup_database(&self,_sender:&objc2::runtime::AnyObject){
-      use objc2::DefinedClass;
-      let _=self.ivars().send_event(Message::Database(DatabaseAction::Backup));
-    }
     #[unsafe(method(defaultDatabase:))]
     fn default_database(&self,_sender:&objc2::runtime::AnyObject){
       use objc2::DefinedClass;
@@ -827,6 +1036,11 @@ objc2::define_class!(
     fn open_database(&self,_sender:&objc2::runtime::AnyObject){
       use objc2::DefinedClass;
       let _=self.ivars().send_event(Message::Database(DatabaseAction::Open));
+    }
+    #[unsafe(method(exportMarkdown:))]
+    fn export_markdown(&self,_sender:&objc2::runtime::AnyObject){
+      use objc2::DefinedClass;
+      let _=self.ivars().send_event(Message::ExportMarkdown);
     }
     #[unsafe(method(importMarkdown:))]
     fn import_markdown(&self,_sender:&objc2::runtime::AnyObject){
@@ -891,45 +1105,12 @@ fn set_dock_icon() {
 enum DatabaseAction {
     Open,
     Default,
-    Backup,
-}
-
-#[cfg(target_os = "macos")]
-fn backup_filename(date: &objc2_foundation::NSDate, zone: &objc2_foundation::NSTimeZone) -> String {
-    use objc2_foundation::{NSDateFormatter, NSLocale, NSString};
-    let formatter = NSDateFormatter::new();
-    formatter.setLocale(Some(&NSLocale::localeWithLocaleIdentifier(
-        &NSString::from_str("en_US_POSIX"),
-    )));
-    formatter.setTimeZone(Some(zone));
-    formatter.setDateFormat(Some(&NSString::from_str("yyyy-MM-dd")));
-    format!("Nevernote-{}.db", formatter.stringFromDate(date))
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn backup_filename_uses_local_calendar_date() {
-    use objc2_foundation::{NSDate, NSTimeZone};
-    let midnight = NSDate::dateWithTimeIntervalSince1970(0.0);
-    for (offset, expected) in [
-        (-3600, "Nevernote-1969-12-31.db"),
-        (3600, "Nevernote-1970-01-01.db"),
-    ] {
-        assert_eq!(
-            backup_filename(&midnight, &NSTimeZone::timeZoneForSecondsFromGMT(offset)),
-            expected
-        );
-    }
 }
 
 #[cfg(target_os = "macos")]
 #[allow(deprecated)]
-fn database_path(
-    action: DatabaseAction,
-    default: &std::path::Path,
-    protected: bool,
-) -> Option<PathBuf> {
-    use objc2_app_kit::{NSModalResponseOK, NSOpenPanel, NSSavePanel};
+fn database_path(action: DatabaseAction, default: &std::path::Path) -> Option<PathBuf> {
+    use objc2_app_kit::{NSModalResponseOK, NSOpenPanel};
     use objc2_foundation::{MainThreadMarker, NSArray, NSString};
     let mtm = MainThreadMarker::new()?;
     let types =
@@ -942,27 +1123,6 @@ fn database_path(
                 "Open a trusted Nevernote database for editing.",
             )));
             panel.setAllowedFileTypes(Some(&types));
-            if panel.runModal() != NSModalResponseOK {
-                return None;
-            }
-            panel.URL()?
-        }
-        DatabaseAction::Backup => {
-            let panel = NSSavePanel::savePanel(mtm);
-            use objc2_foundation::{NSDate, NSTimeZone};
-            let name = backup_filename(&NSDate::date(), &NSTimeZone::localTimeZone());
-            let name = if protected {
-                name.replace(".db", ".nnbak")
-            } else {
-                name
-            };
-            panel.setNameFieldStringValue(&NSString::from_str(&name));
-            panel.setAllowedFileTypes(Some(&types));
-            panel.setMessage(Some(&NSString::from_str(if protected {
-                "Save an encrypted backup with its keyring."
-            } else {
-                "Save an unencrypted copy of all notes and attachments. Choose a new file name."
-            })));
             if panel.runModal() != NSModalResponseOK {
                 return None;
             }
@@ -986,28 +1146,13 @@ fn database_alert(title: &str, detail: &str, confirm: bool) -> bool {
 }
 
 #[cfg(windows)]
-fn database_path(
-    action: DatabaseAction,
-    default: &std::path::Path,
-    protected: bool,
-) -> Option<PathBuf> {
+fn database_path(action: DatabaseAction, default: &std::path::Path) -> Option<PathBuf> {
     let dialog = rfd::FileDialog::new();
     match action {
         DatabaseAction::Default => Some(default.to_owned()),
         DatabaseAction::Open => dialog
             .add_filter("Nevernote", &["db", "sqlite", "sqlite3", "nnbak"])
             .pick_file(),
-        DatabaseAction::Backup => {
-            let ext = if protected { "nnbak" } else { "db" };
-            dialog
-                .add_filter("Nevernote backup", &[ext])
-                .set_file_name(format!(
-                    "Nevernote-{}.{}",
-                    chrono::Local::now().format("%Y-%m-%d"),
-                    ext
-                ))
-                .save_file()
-        }
     }
 }
 

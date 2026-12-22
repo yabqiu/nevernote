@@ -2300,7 +2300,7 @@ dependencies = [
 
 [[package]]
 name = "nevernote"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -2316,6 +2316,7 @@ dependencies = [
  "regex",
  "rfd",
  "rusqlite",
+ "serde",
  "serde_json",
  "sha2 0.10.9",
  "tao",

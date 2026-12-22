@@ -19,6 +19,14 @@ const { chromium } = require('playwright'),
               queueMicrotask(() => receive({ op: v.op, data: this.prefs || {} }));
               return;
             }
+            if (v.op.startsWith('backup')) {
+              this.backup ||= {folder:'/backups', policy:{enabled:false,plaintext:false,frequency:'daily',recent:7,weekly:4,monthly:6}, count:0};
+              if (v.op==='backupSettings') this.backup.policy=v.policy;
+              if (v.op==='backupChoose') Object.assign(this.backup,{folder:'/custom/backups',custom:true});
+              if (v.op==='backupNow') Object.assign(this.backup,{last:Date.now(),size:123456,count:1});
+              queueMicrotask(()=>receive({op:'backupStatus',data:this.backup}));
+              return;
+            }
             if(v.op==='s3Refresh'){
               if(this.workspace)queueMicrotask(()=>receive({op:'s3State',data:this.workspace}));
               return;
@@ -42,6 +50,19 @@ const { chromium } = require('playwright'),
             }
             if (v.op === 'formatCode') {
               window.formatRequest = v;
+              return;
+            }
+            if (v.op === 'exportFolder') {
+              queueMicrotask(()=>receive({op:'exportResult',data:{folder:'/test/notes'}}));
+              return;
+            }
+            if (v.op === 'exportBegin' || v.op === 'exportNote') {
+              if (v.op === 'exportBegin') window.exportFiles = [];
+              if (v.file) {
+                window.exported = v;
+                window.exportFiles.push(v.file);
+              }
+              queueMicrotask(()=>receive({op:'exportResult',data:{done:v.last,path:'test',files:v.titles?.map(title=>title+'.'+v.format)}}));
               return;
             }
             if (v.op === 'saveAttachment') { window.attachment = v; return; }
@@ -82,8 +103,9 @@ const { chromium } = require('playwright'),
       await p.click('#winSettings');
       assert(await p.isVisible('#preferences'));
       await p.click('#prefClose');
-      await p.selectOption('#winFile', 'backup');
-      assert.equal(await p.evaluate(()=>window.last.action), 'backup');
+      assert.equal(await p.locator('#winFile option[value="backup"]').count(),0);
+      await p.selectOption('#winFile', 'open');
+      assert.equal(await p.evaluate(()=>window.last.action), 'open');
       await p.keyboard.press('Control+,');
       assert(await p.isVisible('#preferences'));
       await p.click('#prefClose');
@@ -194,9 +216,12 @@ const { chromium } = require('playwright'),
     await p.keyboard.press('Meta+a');
     await p.keyboard.press('Meta+v');
     assert.equal(await p.innerText('#edit'), 'Title');
+    const editedRow = await p.locator('#list .active').elementHandle();
     await p.fill('#title', 'First');
+    assert.equal(await editedRow.evaluate(row=>row.querySelector('b').textContent),'First');
     await p.fill('#tags', 'Dev, test');
     await p.fill('#edit', '中文内容');
+    assert(await editedRow.evaluate(row=>row.isConnected && row.querySelector('small').textContent==='中文内容'));
     const newNote = p.locator('#newNote');
     await p.hover('#edit');
     assert.equal(await newNote.evaluate(el=>getComputedStyle(el).opacity), '0');
@@ -303,8 +328,46 @@ const { chromium } = require('playwright'),
     assert.equal(await p.innerHTML('#list > div'), normalFirst);
     assert.equal(await p.innerText('#list b'), 'First');
     assert.equal(await p.locator('#list mark').count(), 0);
+    async function pickExportFolder() {
+      assert(await p.isDisabled('#startExport'));
+      await p.click('#chooseExportFolder');
+      assert.equal(await p.innerText('#exportPath'),'/test/notes');
+      assert.equal(await p.evaluate(()=>window.last.op),'exportFolder');
+      assert(await p.isEnabled('#startExport'));
+    }
+    async function checkSearchExport(expected) {
+      await p.evaluate(()=>window.openMarkdownExport());
+      assert.equal(await p.inputValue('#exportScope'),'results');
+      assert.equal(await p.textContent('#exportScope option:checked'),'Current search results ('+expected.length+')');
+      if (expected.length) {
+        await pickExportFolder();
+        await p.click('#startExport');
+        await p.waitForFunction(()=>document.querySelector('#exportReport').textContent.includes('Exported'));
+        assert.deepEqual(await p.evaluate(()=>window.exportFiles),expected);
+      } else assert(await p.isDisabled('#startExport'));
+      await p.click('#cancelExport');
+    }
+    await checkSearchExport(['First.md']);
+    await p.fill('#search','dev');
+    await p.waitForFunction(()=>document.querySelectorAll('#list .result').length === 2);
+    await checkSearchExport(['Second.md','First.md']);
+    for (const format of ['html','pdf','md']) {
+      await p.evaluate(()=>window.openMarkdownExport());
+      await p.selectOption('#exportFormat',format);
+      if (format !== 'md') {
+        await pickExportFolder();
+        await p.click('#startExport');
+        await p.waitForFunction(()=>document.querySelector('#exportReport').textContent.includes('Exported'));
+        assert.deepEqual(await p.evaluate(()=>window.exportFiles),['Second.'+format,'First.'+format]);
+      }
+      await p.click('#cancelExport');
+    }
+    await p.fill('#search','title:zzzzmissing');
+    await p.waitForSelector('#list b',{state:'detached'});
+    await checkSearchExport([]);
     await p.fill('#search','title:First');
     assert.equal(await p.innerText('#list b mark'),'First');
+    await checkSearchExport(['First.md']);
     assert.equal(await p.locator('#list .snippets button').count(),0);
     await p.fill('#search', '#dE');
     assert.equal(await p.innerText('#searchTags span'), 'Dev');
@@ -849,11 +912,44 @@ const { chromium } = require('playwright'),
     assert.equal(await p.locator('#preferences [role=tabpanel]:visible').count(),1);
     const normalViewport = p.viewportSize();
     await p.setViewportSize({width:620,height:480});
-    for (const category of ['appearance','list','import','sync','editor']) {
+    for (const category of ['appearance','list','import','sync','backup','editor']) {
       await p.click('#' + category + 'Tab');
       assert(await p.locator('#prefContent').evaluate(el => el.scrollWidth <= el.clientWidth));
       assert(await p.locator('#prefRail').evaluate(el => el.scrollWidth <= el.clientWidth));
     }
+    assert.equal(await p.locator('#backupTab + #syncTab').count(),1);
+    await p.click('#backupTab');
+    assert.equal(await p.locator('#backupSkip,#backupImport').count(),0);
+    assert.equal(await p.inputValue('#backupFrequency'),'daily');
+    assert(!(await p.isChecked('#backupEnabled')));
+    assert(await p.isDisabled('#backupFrequency'));
+    assert(!(await p.isChecked('#backupPlain')));
+    await p.check('#backupPlain');
+    assert(await p.isVisible('#backupWarning'));
+    assert.equal(await p.evaluate(()=>window.ipc.backup.policy.plaintext),true);
+    assert(!(await p.isChecked('#backupEnabled')));
+    await p.check('#backupEnabled');
+    await p.click('#backupChoose');
+    assert.equal(await p.innerText('#backupFolder'),'/custom/backups');
+    await p.selectOption('#backupFrequency','weekly');
+    await p.fill('#backupRecent','12');
+    await p.press('#backupRecent','Tab');
+    assert.equal(await p.evaluate(()=>window.ipc.backup.policy.recent),12);
+    await p.uncheck('#backupEnabled');
+    await p.click('#backupNow');
+    assert.equal(await p.innerText('#backupCount'),'1');
+    await p.evaluate(() => {
+      Object.assign(window.ipc.backup, {count:0,last:null,size:null});
+      window.dispatchEvent(new Event('focus'));
+    });
+    assert.equal(await p.innerText('#backupCount'),'0');
+    assert.equal(await p.innerText('#backupLast'),'Never');
+    assert.equal(await p.innerText('#backupSize'),'—');
+    await p.click('#editorTab');
+    await p.click('#backupTab');
+    assert.equal(await p.inputValue('#backupFrequency'),'weekly');
+    assert(!(await p.isChecked('#backupEnabled')));
+    await p.click('#editorTab');
     await p.setViewportSize(normalViewport);
     await p.selectOption('#editorSize', '20');
     await p.click('#listTab');
@@ -904,7 +1000,10 @@ const { chromium } = require('playwright'),
     assert.equal(await p.locator('#s3Progress').evaluate(el=>el.position),0.4);
     assert(await p.isDisabled('#syncVault'));
     assert.match(await p.innerText('#s3Result'),/Downloading.*2 \/ 5/);
-    await p.evaluate(()=>receive({op:'s3Done',data:{uploaded:1,downloaded:2,conflicts:1}}));
+    await p.evaluate(()=>receive({op:'s3Progress',data:{stage:'Receiving deletion from S3',done:4,total:5,deletionsSent:1,deletionsReceived:2}}));
+    assert.match(await p.innerText('#s3Result'),/Receiving deletion from S3.*4 \/ 5.*Deletions: 1 sent, 2 received/);
+    await p.evaluate(()=>receive({op:'s3Done',data:{uploaded:1,downloaded:2,conflicts:1,deletionsSent:1,deletionsReceived:2}}));
+    assert.match(await p.innerText('#s3Result'),/Uploaded 1 · Downloaded 2 · Deletions: 1 sent, 2 received/);
     assert.match(await p.innerText('#s3Result'),/1 conflict copy saved/);
     assert(await p.isHidden('#s3Progress'));
     await p.fill('#s3Path','s3://shared-example/teams');
@@ -912,6 +1011,8 @@ const { chromium } = require('playwright'),
     await p.evaluate(()=>receive({op:'s3Progress',data:{stage:'Uploading',done:1,total:3}}));
     assert(await p.isVisible('#syncToast'));
     await p.evaluate(()=>receive({op:'s3Done',data:{uploaded:3,downloaded:0}}));
+    await p.evaluate(()=>receive({op:'s3Done',data:{uploaded:0,downloaded:0,deletionsSent:1,deletionsReceived:0}}));
+    assert.equal(await p.innerText('#syncLabel'),'Synced · Deletions: 1 sent, 0 received');
     await p.evaluate(()=>document.getElementById('s3Path').value='stale');
     await p.keyboard.press('Meta+,');
     await p.click('#syncTab');
@@ -1086,6 +1187,7 @@ const { chromium } = require('playwright'),
       await p.getAttribute('#modifiedAt', 'datetime'),
       new Date(1700000000000).toISOString(),
     );
+    assert.equal(await p.locator('#noteDates button, #noteDates input').count(), 0);
     const listDate = p.locator('#list small:last-child');
     assert.equal(await listDate.innerText(), new Date(1700000000000).toLocaleDateString('en-US'));
     for (const createdAt of [1718250720000, null]) {
@@ -1365,7 +1467,7 @@ const { chromium } = require('playwright'),
     assert(await p.evaluate(() => window.ipc.notes.b.deleted && !window.ipc.notes.a.deleted));
     assert(await p.locator('#list .removing').evaluate(el => el.inert && el.getAnimations().length === 1));
     await p.waitForSelector('#list .removing', {state:'detached'});
-    assert.equal(await p.innerText('#count'),'0 RESULTS');
+    assert.equal(await p.innerText('#count'),'0 Results');
     await p.emulateMedia({reducedMotion:'reduce'});
     await p.fill('#search', '');
     assert.equal(await p.innerText('#list b'), 'Changed in main');
@@ -1377,6 +1479,78 @@ const { chromium } = require('playwright'),
     assert.equal(await p.locator('#list .removing').count(),0);
     await p.emulateMedia({reducedMotion:'no-preference'});
     assert.equal(await p.locator('#importMarkdown').count(), 0);
+    assert(await p.isVisible('#overview'));
+    await p.click('#openTrash');
+    assert.equal(await p.innerText('#trashCount'),'2');
+    await p.click('#emptyTrash');
+    await p.click('#purgeCancel');
+    await p.locator('#trashRows button').filter({hasText:'Restore'}).first().click();
+    assert.equal(await p.innerText('#trashCount'),'1');
+    assert(await p.isVisible('#edit'));
+    await p.click('#openTrash');
+    await p.click('#emptyTrash');
+    await p.click('#purgeConfirm');
+    assert(await p.isDisabled('#emptyTrash'));
+    await p.click('#closeTrash');
+    await p.evaluate(()=>{
+      receive({op:'vaultStatus',security:{encrypted:true}});
+      receive({op:'s3Status',data:{pending:2,lastSync:1700000000000}});
+      receive({op:'s3Schedule',data:{active:true,nextAt:1800000000000}});
+    });
+    await p.click('#syncState');
+    assert.equal(await p.innerText('#pendingSync'),'2');
+    assert.match(await p.innerText('#lastSync'),/2023/);
+    assert.match(await p.innerText('#nextSync'),/2027/);
+    await p.click('#prefClose');
+    await p.fill('#edit','');
+    await p.keyboard.type('/todo');
+    await p.keyboard.press('Enter');
+    await p.keyboard.type('Buy milk');
+    await p.keyboard.press('Enter');
+    assert.equal(await p.locator('#edit .task').count(),2);
+    await p.keyboard.press('Enter');
+    assert.equal(await p.locator('#edit .task').count(),1);
+    await p.click('#edit .task input');
+    await p.evaluate(()=>{
+      const editor = document.querySelector('#edit');
+      editor.insertAdjacentHTML('beforeend',
+        '<img src="data:image/png;base64,YWJj"><a data-attachment="data:text/plain;base64,ZA==" data-filename="a b.txt">file</a>'+
+        '<pre><code class="language-java">int x;</code></pre>'+
+        '<div data-flow="true"><span class="mermaidSource">graph TD; A-->B</span></div>');
+      editor.dispatchEvent(new Event('input'));
+      window.openMarkdownExport();
+    });
+    await pickExportFolder();
+    await p.click('#startExport');
+    await p.waitForFunction(()=>document.querySelector('#exportReport').textContent.includes('Exported'));
+    const exported = await p.evaluate(()=>window.exported);
+    assert.match(exported.markdown,/- \[x\] Buy milk/);
+    assert.match(exported.markdown,/\.assets\/1-image.png/);
+    assert.match(exported.markdown,/\.assets\/2-a%20b.txt/);
+    assert.deepEqual(exported.assets.map(a=>a.bytes),['YWJj','ZA==']);
+    assert.match(exported.markdown,/java\nint x;/);
+    assert.match(exported.markdown,/mermaid\ngraph TD; A-->B/);
+    for (const format of ['html','pdf']) {
+      await p.selectOption('#exportFormat', format);
+      assert.equal(await p.isVisible('#pdfHint'), format==='pdf');
+      await p.click('#startExport');
+      await p.waitForFunction(ext=>window.exported.file.endsWith('.'+ext) &&
+        document.querySelector('#exportReport').textContent.includes('Exported'),format);
+      const doc = await p.evaluate(()=>window.exported);
+      assert.match(doc.html,/<!doctype html>/i);
+      assert.match(doc.html,/Buy milk/);
+      assert.match(doc.html,/data:image\/png;base64,YWJj/);
+      assert.match(doc.html,/\.assets\/1-a(?:%20| )b.txt/);
+      assert.match(doc.html,/int x;/);
+      assert.doesNotMatch(doc.html,/data-attachment|<script|mermaidSource/);
+      assert.deepEqual(doc.assets.map(a=>a.bytes),['ZA==']);
+    }
+    await p.click('#cancelExport');
+    await p.evaluate(()=>window.createNote());
+    await p.click('#edit');
+    await p.click('#checkboxTool');
+    assert.equal(await p.locator('#edit .task').count(),1);
+    await p.fill('#edit','');
     async function importFile(body, extra) {
       await p.evaluate(() => window.openMarkdownImport());
       assert.equal(await modalAnimation(), 'none');

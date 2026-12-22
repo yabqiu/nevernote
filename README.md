@@ -19,9 +19,18 @@ Run `npm run build` before compiling Rust or testing after frontend changes. The
 
 Extract the entire ZIP into a writable folder, then run `Nevernote.exe`. No Nevernote installer is needed. This build uses the [Microsoft Edge WebView2 Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/). Install the x64 runtime first if Windows does not already have it.
 
-Notes and settings live under `%USERPROFILE%\.nevernote`, outside the extracted folder. Use **File → Back Up Database** before moving data between computers. **Settings → Sync** also supports restoring an encrypted S3 vault. Use Ctrl+N for a new note, Ctrl+K to search, Ctrl+F to find in a note, Ctrl+Shift+I to import Markdown and Ctrl+, to open Settings.
+Notes and settings live under `%USERPROFILE%\.nevernote`, outside the extracted folder. Use **Settings → Backup → Back Up Now** before moving data between computers. **Settings → Sync** also supports restoring an encrypted S3 vault. Use Ctrl+N for a new note, Ctrl+K to search, Ctrl+F to find in a note, Ctrl+Shift+I to import Markdown and Ctrl+, to open Settings.
 
 To build from source, use PowerShell 7, Rust stable for x86_64-pc-windows-msvc, Visual Studio C++ Build Tools with the Windows SDK, Node.js 24, Perl, CMake and NASM. Run `./package-windows.ps1` from the repository root. It creates the executable, ZIP and SHA-256 checksum in the build and distribution directories. SQLCipher links to bundled OpenSSL. Optional external code formatters are not included.
+
+## Working with notes
+
+- Open **Trash** at the bottom of the sidebar to restore a note with its attachments, delete it permanently, or empty the trash. Items stay until you remove them. These changes sync to S3. Earlier backups and historical S3 objects may still contain deleted data.
+- Double-click a note to open it separately. The main window and individual note windows remember their positions and sizes locally in `~/.nevernote/windows.json`.
+- Choose **File → Export…** (Cmd+Shift+E on macOS, Ctrl+Shift+E on Windows). Export the current note, the current search results in sidebar order, or all active notes directly into the selected folder. Titles become filenames, with duplicates numbered as `Title (2)`, `Title (3)`, and so on. Choose Markdown, HTML or PDF. Click **Choose folder…**, review the destination, then click **Export** to write files. HTML embeds images. PDF uses an installed Chrome or Edge browser locally and prints one document per note. Attachments are saved alongside documents in matching asset folders. All exports are **unencrypted**. Use a database backup to preserve all rich formatting.
+- Click the sync indicator next to Trash to see the last successful sync, next scheduled sync and number of locally changed notes, including deletions. Remote changes are discovered during sync.
+- Type `/` at the start of a line or after whitespace. Try `/h2`, `/code`, `/table`, `/flowchart` or `/todo`. Use the arrow keys and Enter to choose, or Escape to dismiss.
+- Use the checkbox toolbar button or `/todo` for a checklist. Enter continues the list. Press Enter on an empty item to finish.
 
 ## Tests
 
@@ -36,12 +45,22 @@ The UI tests use Playwright with locally installed Google Chrome.
 
 The default SQLite file is `~/.nevernote/nevernote.db`. Notes, images and attachments are stored together. New databases start unencrypted. **File → Open Database** edits a selected database directly.
 
+### Local automatic backups
+
+Open **Settings → Backup** to choose a destination and hourly, daily, weekly or monthly backups. Each database has its own local settings. Automatic backups are off by default. When enabled, they run daily by default under `~/.nevernote/backups/`. You can choose a Synology Drive folder. Previously saved files stay in the old folder.
+
+Nevernote checks for a due backup after opening or unlocking the database and every minute while running. The schedule uses local calendar periods. Each scheduled or manual backup creates a full copy, even if the database is empty or unchanged. Imports do not trigger backups. **Back Up Now** creates a copy even if automatic backups are off or the database has not changed.
+
+After a successful backup, keep the latest 7 copies, plus the newest copy from each of the last 4 represented weeks and 6 represented months. A single file can satisfy several rules. Set Weekly and Monthly to zero for a fixed limit. Only tracked copies in the current destination are rotated.
+
+Copies include attachments and Trash. Encrypted databases produce portable `.nnbak` files, while plaintext databases produce unencrypted `.db` files. Enable **Unencrypted backups (.db)** to write a readable SQLite copy even from an unlocked encrypted database. This setting applies to automatic backups and Back Up Now. Anyone with the file can read it. Changing the setting leaves existing copies unchanged. To restore, use **File → Open Database…**. Make a working copy of a plaintext backup first, since opening a `.db` edits that file directly.
+
 ### Encryption and recovery
 
 1. Open **Settings → Security → Enable encryption**. Choose a unique master password of at least 12 characters. Save the one-time recovery key separately, preferably offline. Anyone with that key and a backup can read the notes.
 2. Confirm the key is saved. Nevernote verifies the SQLCipher copy, saves an encrypted safety backup beside the database and replaces the active file. Earlier plaintext backups, old `notes.json` files and system snapshots are unaffected. This operation does not securely erase old disk blocks.
 3. Enter the master password each time you open an encrypted database. Quit to close the unlocked session. Existing automatic unlock settings are ignored. Old Keychain items are left untouched.
-4. Keep the database and its matching `.db.nnkeys` together. Use **File → Back Up Database** for a single encrypted `.nnbak` containing both. Opening a backup extracts a new encrypted working copy beside it. Keep the backup and its password or recovery key. Losing the keyring makes the local database unusable even with the password.
+4. Keep the database and its matching `.db.nnkeys` together. With **Unencrypted backups** off, use **Settings → Backup → Back Up Now** for a single encrypted `.nnbak` containing both. Opening a backup extracts a new encrypted working copy beside it. Keep the backup and its password or recovery key. Losing the keyring makes the local database unusable even with the password.
 
 Choose **Use recovery key** at unlock to set a new password. Argon2id derives a password wrapping key with 64 MiB, three passes and four lanes. Password and recovery slots independently wrap a random vault secret with AES-256-GCM. Changing a password updates the wrapper, leaving the vault secret and recovery key unchanged. Sync after changing it. Older backups and previous S3 versions still accept their original passwords. Password changes cannot revoke a leaked vault secret or an old keyring.
 

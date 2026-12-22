@@ -24,7 +24,13 @@ pub struct Snapshot {
     pub notes: BTreeMap<String, Value>,
     pub files: BTreeMap<String, Vec<u8>>,
 }
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct Deletions {
+    pub sent: usize,
+    pub received: usize,
+}
 pub struct Outcome {
+    pub deletions: Deletions,
     pub vault: Vault,
     pub changes: Value,
     pub uploaded: usize,
@@ -442,7 +448,7 @@ fn fetch(s: &dyn Objects, c: &Aes256Gcm, name: &Value) -> Result<Vec<u8>> {
 pub fn record_digest(note: &Value) -> Result<String> {
     Ok(digest(&serde_json::to_vec(note)?))
 }
-type Progress<'a> = dyn Fn(&str, usize, usize) + 'a;
+type Progress<'a> = dyn Fn(&str, usize, usize, Deletions) + 'a;
 pub fn run(
     config: Value,
     mut local: Snapshot,
@@ -456,7 +462,7 @@ pub fn run(
     if !known_bucket {
         local.base.clear()
     }
-    progress("Detecting S3 region", 0, 0);
+    progress("Detecting S3 region", 0, 0, Deletions::default());
     let s = Aws::new(config, credentials, known_bucket, v.as_ref())?.discover_region()?;
     // Saved AWS credentials may belong to the open vault, but restore must
     // always unlock the remote vault independently, with no local notes.
@@ -472,7 +478,7 @@ fn sync(
     v: Option<Vault>,
     credentials: &Value,
 ) -> Result<Outcome> {
-    sync_with_progress(s, local, v, credentials, &|_, _, _| {})
+    sync_with_progress(s, local, v, credentials, &|_, _, _, _| {})
 }
 fn inflate(
     s: &dyn Objects,
@@ -539,7 +545,7 @@ fn sync_with_progress(
 ) -> Result<Outcome> {
     match sync_once(s, &local, v.clone(), credentials, progress) {
         Err(e) if e.is::<ManifestChanged>() => {
-            progress("Rechecking remote changes", 0, 0);
+            progress("Rechecking remote changes", 0, 0, Deletions::default());
             sync_once(s, &local, v, credentials, progress)
         }
         result => result,
@@ -552,7 +558,7 @@ fn sync_once(
     credentials: &Value,
     progress: &Progress<'_>,
 ) -> Result<Outcome> {
-    progress("Checking S3", 0, 0);
+    progress("Checking S3", 0, 0, Deletions::default());
     let mut etag = None;
     let mut index = json!({"notes":{},"files":{}});
     let mut changed = false;
@@ -628,24 +634,38 @@ fn sync_once(
         tasks.push((id.clone(), here, push, conflict));
     }
     let total = tasks.len();
+    let mut deletions = Deletions::default();
     for (done, (id, here, push, conflict)) in tasks.into_iter().enumerate() {
         let id = &id;
-        progress(
-            if push {
+        if push {
+            let payload = local.notes[id]["payload"]
+                .as_str()
+                .ok_or("Missing payload")?;
+            let deleted = serde_json::from_str::<Value>(payload)?["deleted"] == true;
+            let stage = if deleted {
+                "Sending deletion to S3"
+            } else {
                 "Uploading"
-            } else if conflict {
-                "Preserving both versions"
+            };
+            progress(stage, done, total, deletions);
+            upload(s, &c, &mut index, local, id, &local.notes[id])?;
+            if deleted {
+                deletions.sent += 1;
+            } else {
+                uploaded += 1;
+            }
+            continue;
+        }
+        progress(
+            if conflict {
+                "Checking conflict"
             } else {
                 "Downloading"
             },
             done,
             total,
+            deletions,
         );
-        if push {
-            upload(s, &c, &mut index, local, id, &local.notes[id])?;
-            uploaded += 1;
-            continue;
-        }
         let entry = &index["notes"][id];
         let encoded = fetch(s, &c, &entry["key"])?;
         let remote_digest = digest(&encoded);
@@ -663,8 +683,19 @@ fn sync_once(
         if conflict {
             let local_note = inflate(s, &c, &index, local, &local.notes[id])?;
             let local_deleted = local_note["deleted"] == true;
+            if local_deleted
+                && remote_note["deleted"] == true
+                && local_note["trashedAt"].is_null()
+                && !remote_note["trashedAt"].is_null()
+            {
+                progress("Sending deletion to S3", done, total, deletions);
+                upload(s, &c, &mut index, local, id, &local.notes[id])?;
+                deletions.sent += 1;
+                continue;
+            }
             // Keep a deletion on the original ID. The edited content remains visible as a copy.
             if !local_deleted || remote_note["deleted"] != true {
+                progress("Preserving both versions", done, total, deletions);
                 let (mut copy, hash) = if local_deleted {
                     (remote_note.clone(), &remote_digest)
                 } else {
@@ -686,16 +717,21 @@ fn sync_once(
                     uploaded += 1;
                 }
                 if local_deleted {
+                    progress("Sending deletion to S3", done, total, deletions);
                     upload(s, &c, &mut index, local, id, &local.notes[id])?;
-                    uploaded += 1;
+                    deletions.sent += 1;
                     continue;
                 }
             }
         }
+        if remote_note["deleted"] == true {
+            deletions.received += 1;
+            progress("Receiving deletion from S3", done + 1, total, deletions);
+        }
         changes[id] = remote_note;
     }
-    changed |= uploaded > 0;
-    progress("Finalizing", total, total);
+    changed |= uploaded > 0 || deletions.sent > 0;
+    progress("Finalizing", total, total, deletions);
     if changed {
         let header = &vault.ring["header"];
         let payload = vault::seal(
@@ -713,6 +749,7 @@ fn sync_once(
         .map(|(id, n)| (id.clone(), n["digest"].as_str().unwrap().to_owned()))
         .collect();
     Ok(Outcome {
+        deletions,
         vault,
         changes,
         uploaded,
@@ -953,6 +990,9 @@ mod tests {
             )?;
             let conflicts = out.conflicts;
             db.finish_sync(path, cfg.clone(), out)?;
+            let (pending, last) = db.sync_overview()?;
+            assert!(last.is_some());
+            assert!(pending.is_empty(), "{pending:?}");
             Ok(conflicts)
         };
         run(&mut a, &pa)?;
@@ -967,7 +1007,7 @@ mod tests {
             b.snapshot()?,
             b.1.clone(),
             &Value::Null,
-            &|stage, n, total| stages.borrow_mut().push((stage.to_owned(), n, total)),
+            &|stage, n, total, _| stages.borrow_mut().push((stage.to_owned(), n, total)),
         )?;
         assert_eq!(out.conflicts, 1);
         assert!(
@@ -1008,6 +1048,7 @@ mod tests {
         b.handle(&edit("during sync", 30), &pb)?;
         b.finish_sync(&pb, cfg.clone(), pending)?;
         assert_eq!(b.handle(&load, &pb)?["n"]["text"], "during sync");
+        assert!(b.sync_overview()?.0.contains("n"));
         assert_eq!(run(&mut b, &pb)?, 1);
         run(&mut a, &pa)?;
         assert_eq!(a.handle(&load, &pa)?, b.handle(&load, &pb)?);
@@ -1018,7 +1059,9 @@ mod tests {
             &pb,
         )?;
         run(&mut a, &pa)?;
-        assert_eq!(run(&mut b, &pb)?, 1);
+        let out = sync(&bucket, b.snapshot()?, b.1.clone(), &Value::Null)?;
+        assert_eq!((out.conflicts, out.uploaded, out.deletions.sent), (1, 1, 1));
+        b.finish_sync(&pb, cfg.clone(), out)?;
         assert_eq!(run(&mut a, &pa)?, 0);
         let notes = b.handle(&load, &pb)?;
         assert_eq!(notes, a.handle(&load, &pa)?);
@@ -1030,6 +1073,65 @@ mod tests {
                 .values()
                 .any(|n| n["text"] == "survives" && n["title"] == "Title (Conflict copy)")
         );
+        // Trash retains the attachment, and restoring on the other device brings it back.
+        let mut trash = json!({"time":60,"deleted":true,"trashedAt":60,"title":"Archived","html":"data:image/png;base64,YWJj"});
+        a.handle(&json!({"op":"save","notes":{"archived":trash}}), &pa)?;
+        run(&mut a, &pa)?;
+        run(&mut b, &pb)?;
+        assert_eq!(b.handle(&load, &pb)?["archived"], trash);
+        trash.as_object_mut().unwrap().remove("deleted");
+        trash.as_object_mut().unwrap().remove("trashedAt");
+        trash["time"] = json!(61);
+        b.handle(&json!({"op":"save","notes":{"archived":trash}}), &pb)?;
+        run(&mut b, &pb)?;
+        run(&mut a, &pa)?;
+        assert_eq!(a.handle(&load, &pa)?["archived"], trash);
+        // A deletion-only batch must publish the manifest without counting as a note upload.
+        a.handle(
+            &json!({"op":"save","notes":{"removed":{"time":12,"deleted":true}}}),
+            &pa,
+        )?;
+        for (db, path, expected, label) in [
+            (
+                &mut a,
+                &pa,
+                Deletions {
+                    sent: 1,
+                    received: 0,
+                },
+                "Sending deletion to S3",
+            ),
+            (
+                &mut b,
+                &pb,
+                Deletions {
+                    sent: 0,
+                    received: 1,
+                },
+                "Receiving deletion from S3",
+            ),
+        ] {
+            let events = RefCell::new(Vec::new());
+            let out = sync_with_progress(
+                &bucket,
+                db.snapshot()?,
+                db.1.clone(),
+                &Value::Null,
+                &|stage, _, _, counts| events.borrow_mut().push((stage.to_owned(), counts)),
+            )?;
+            assert_eq!(out.deletions, expected);
+            assert_eq!(out.uploaded, 0);
+            assert!(events.borrow().iter().any(|(s, _)| s == label));
+            assert_eq!(events.borrow().last().unwrap().1, expected);
+            db.finish_sync(path, cfg.clone(), out)?;
+            let (pending, last) = db.sync_overview()?;
+            assert!(last.is_some());
+            assert!(pending.is_empty(), "{pending:?}");
+            assert_eq!(
+                sync(&bucket, db.snapshot()?, db.1.clone(), &Value::Null)?.deletions,
+                Deletions::default()
+            );
+        }
         Ok(())
     }
     #[test]

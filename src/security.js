@@ -6,6 +6,21 @@ export function securityUI(send) {
   let mode,
     encrypted = false,
     recovery = false;
+  let lastSync, nextAt, pending, syncPhase = '';
+  $('syncState').onclick = () => { window.openSettings(); $('syncTab').click(); };
+  function renderStatus() {
+    const button = $('syncState');
+    const state = syncPhase || (!encrypted ? 'local' : pending ? 'pending' : lastSync ? 'ok' : 'ready');
+    const label = {local:'Local only', ready:'Not synced', pending:pending + ' pending',
+      busy:'Syncing…', error:'Sync failed', ok:'Synced'}[state];
+    button.dataset.state = state;
+    button.querySelector('span').textContent = label;
+    $('syncDescription').textContent = state === 'busy' ? $('syncLabel').textContent : label;
+    const format = ms => new Date(ms).toLocaleString('en-US');
+    $('lastSync').textContent = lastSync ? format(lastSync) : 'Never';
+    $('nextSync').textContent = nextAt ? format(nextAt) : 'Off';
+    $('pendingSync').textContent = encrypted ? pending ?? '—' : '—';
+  }
   const actions = {
     vaultEnable: ['Encrypt this database', 'Encrypt'],
     vaultPassword: ['Change master password', 'Change password'],
@@ -25,6 +40,7 @@ export function securityUI(send) {
   }
   function open(action, key = '') {
     mode = action;
+    dialog.classList.toggle('unlock', action === 'vaultUnlock');
     $('restoreHint').hidden = action !== 's3Restore';
     recovery = false;
     form.reset();
@@ -102,10 +118,16 @@ export function securityUI(send) {
     draft();
   };
   let hideTimer;
-  function showProgress({ stage, done, total }) {
+  function deletionSummary({ deletionsSent = 0, deletionsReceived = 0 }) {
+    if (!deletionsSent && !deletionsReceived) return '';
+    return 'Deletions: ' + deletionsSent + ' sent, ' + deletionsReceived + ' received';
+  }
+  function showProgress(data) {
+    const { stage, done, total } = data;
     clearTimeout(hideTimer);
     s3Busy(true);
-    const label = total ? stage + ' · ' + done + ' / ' + total + ' notes' : stage + '…';
+    const progress = total ? stage + ' · ' + done + ' / ' + total + (total === 1 ? ' note' : ' notes') : stage + '…';
+    const label = [progress, deletionSummary(data)].filter(Boolean).join(' · ');
     $('s3Result').removeAttribute('data-error');
     $('syncToast').removeAttribute('data-error');
     $('syncLabel').textContent = $('s3Result').textContent = label;
@@ -127,15 +149,14 @@ export function securityUI(send) {
     for (const id of ['syncMeter', 's3Progress', 'restoreProgress']) $(id).hidden = true;
     $('vaultError').removeAttribute('data-busy');
     const copies = data?.conflicts || 0;
-    const summary =
-      error ||
-      'Uploaded ' +
-        data.uploaded +
-        ' · Downloaded ' +
-        data.downloaded +
-        (copies
-          ? ' · ' + copies + ' conflict ' + (copies === 1 ? 'copy' : 'copies') + ' saved'
-          : '');
+    const deletions = data && deletionSummary(data);
+    const summary = error || [
+      data.uploaded || data.downloaded || !deletions
+        ? 'Uploaded ' + data.uploaded + ' · Downloaded ' + data.downloaded
+        : '',
+      deletions,
+      copies ? copies + ' conflict ' + (copies === 1 ? 'copy' : 'copies') + ' saved' : '',
+    ].filter(Boolean).join(' · ');
     $('s3Result').textContent = summary;
     $('syncLabel').textContent = error ? 'Sync failed · ' + error : 'Synced · ' + summary;
     for (const id of ['syncToast', 's3Result']) $(id).toggleAttribute('data-error', !!error);
@@ -144,7 +165,7 @@ export function securityUI(send) {
       () => {
         $('syncToast').hidden = true;
       },
-      error || copies ? 9000 : 2800,
+      error || copies ? 9000 : deletions ? 5000 : 2800,
     );
   }
   $('preferences').addEventListener('close', () => {
@@ -229,8 +250,18 @@ export function securityUI(send) {
     else send(mode, auth);
   };
   return (op, data, error, status) => {
-    if (op === 's3Progress') return showProgress(data);
+    if (op === 's3Status') {
+      ({lastSync,pending} = data);
+      return renderStatus();
+    }
+    if (op === 's3Progress') {
+      syncPhase = 'busy';
+      showProgress(data);
+      return renderStatus();
+    }
     if (op === 's3Schedule') {
+      nextAt = data.nextAt;
+      renderStatus();
       $('scheduleHint').textContent = data.active
         ? 'Auto sync runs while Nevernote is open and unlocked.'
         : 'Run Sync now once with these settings to start auto sync.';
@@ -285,6 +316,7 @@ export function securityUI(send) {
     }
     if (status) {
       encrypted = status.encrypted;
+      renderStatus();
       showAuth();
       $('plainDb').hidden = $('legacySync').hidden = encrypted;
       $('secureDb').hidden = !encrypted;
@@ -301,12 +333,14 @@ export function securityUI(send) {
     if (op === 'vaultStatus') return;
     if (op === 'vaultLocked') {
       open('vaultUnlock');
-      $('vaultError').textContent = error;
+      $('vaultError').textContent = error === 'Enter your master password.' ? '' : error;
       return;
     }
     if (op === 's3Done') {
       s3Busy(false);
       finishProgress(data, error);
+      syncPhase = error ? 'error' : '';
+      renderStatus();
       if (!dialog.open || mode !== 's3Restore') return;
     }
     busy(false);

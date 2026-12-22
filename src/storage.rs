@@ -108,12 +108,19 @@ fn put(db: &Connection, id: &str, n: &Value) -> Result<()> {
         Ok(())
     })?;
     let row:i64=db.query_row("INSERT INTO notes(id,payload,modified) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload,modified=excluded.modified RETURNING rowid",params![id,payload,modified],|r|r.get(0))?;
-    db.execute("DELETE FROM note_files WHERE note=?", [id])?;
+    // Only files previously referenced by this note can become orphaned.
+    let old_files = db
+        .prepare_cached("DELETE FROM note_files WHERE note=? RETURNING hash")?
+        .query_map([id], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<std::collections::HashSet<_>>>()?;
     for (position, hash) in refs {
         db.execute(
             "INSERT INTO note_files VALUES(?,?,?)",
             params![id, position, hash],
         )?;
+    }
+    for hash in old_files {
+        db.execute("DELETE FROM attachments WHERE hash=?1 AND NOT EXISTS(SELECT 1 FROM note_files WHERE hash=?1)", [&hash])?;
     }
     db.execute("DELETE FROM notes_fts WHERE rowid=?", [row])?;
     if !deleted {
@@ -231,9 +238,6 @@ impl Store {
             }
             _ => return Err("Unknown operation".into()),
         };
-        if matches!(v["op"].as_str(), Some("save" | "sync")) {
-            tx.execute("DELETE FROM attachments WHERE NOT EXISTS(SELECT 1 FROM note_files WHERE note_files.hash=attachments.hash)",[])?;
-        }
         tx.commit()?;
         Ok(result)
     }
@@ -350,13 +354,50 @@ impl Store {
         Ok(Self(Some(db), vault))
     }
 
+    // A separate connection lets scheduled snapshots run off the window event loop.
+    pub fn backup_reader(path: &Path, vault: Option<Vault>) -> Result<Self> {
+        let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        if let Some(v) = &vault {
+            Self::key_connection(&db, v)?;
+            let mode: String = db.query_row("PRAGMA journal_mode", [], |r| r.get(0))?;
+            if mode != "delete" {
+                return Err("Unsafe journal mode for backup".into());
+            }
+        }
+        db.execute_batch("PRAGMA trusted_schema=OFF;")?;
+        db.prepare("SELECT id FROM notes LIMIT 0")?;
+        Ok(Self(Some(db), vault))
+    }
+
     pub fn backup(&self, destination: &Path) -> Result<()> {
+        self.backup_as(destination, false)
+    }
+
+    pub fn backup_as(&self, destination: &Path, plaintext: bool) -> Result<()> {
         let db = self.0.as_ref().ok_or("Database is not ready")?;
         if destination.try_exists()? {
             return Err("Choose a new file name. Existing databases cannot be overwritten.".into());
         }
         let file = tempfile::NamedTempFile::new_in(destination.parent().ok_or("Missing folder")?)?;
-        if let Some(v) = &self.1 {
+        if plaintext && self.1.is_some() {
+            let target = file.path().to_str().ok_or("Invalid path")?;
+            db.execute("ATTACH DATABASE ?1 AS plain_backup KEY ''", [target])?;
+            let result = db.execute_batch(
+                "SELECT sqlcipher_export('plain_backup');
+                PRAGMA plain_backup.user_version=1;
+                DROP TABLE IF EXISTS plain_backup.s3_status;
+                DROP TABLE IF EXISTS plain_backup.s3_base;",
+            );
+            db.execute_batch("DETACH DATABASE plain_backup")?;
+            result?;
+            let check = Connection::open_with_flags(
+                file.path(),
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+            )?;
+            if check.query_row("PRAGMA quick_check", [], |r| r.get::<_, String>(0))? != "ok" {
+                return Err("Backup verification failed".into());
+            }
+        } else if let Some(v) = &self.1 {
             let lock =
                 rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)?;
             vault::pack(
@@ -412,8 +453,7 @@ fn backup_and_open_independent_database() -> Result<()> {
 }
 
 impl Store {
-    pub fn unlocked(path: &Path, v: Vault) -> Result<Self> {
-        let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    fn key_connection(db: &Connection, v: &Vault) -> Result<()> {
         // Pass binary key material via the SQLCipher API, never SQL strings or arguments.
         let rc = unsafe { rusqlite::ffi::sqlite3_key(db.handle(), v.db_key.as_ptr().cast(), 32) };
         if rc != 0 {
@@ -421,6 +461,11 @@ impl Store {
         }
         db.execute_batch("PRAGMA temp_store=MEMORY; PRAGMA cipher_memory_security=ON;")?;
         db.query_row("PRAGMA cipher_version", [], |r| r.get::<_, String>(0))?;
+        Ok(())
+    }
+    pub fn unlocked(path: &Path, v: Vault) -> Result<Self> {
+        let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        Self::key_connection(&db, &v)?;
         let mode = db.query_row("PRAGMA journal_mode=DELETE", [], |r| r.get::<_, String>(0))?;
         if mode != "delete" {
             return Err("Cannot enable safe database backups".into());
@@ -587,7 +632,31 @@ impl Store {
             })?)
     }
 
+    pub fn sync_overview(&mut self) -> Result<(std::collections::HashSet<String>, Option<i64>)> {
+        if self.1.is_none() {
+            return Ok(Default::default());
+        }
+        let snap = self.snapshot_inner(false)?;
+        let mut pending = std::collections::HashSet::new();
+        for (id, record) in snap.notes {
+            if snap.base.get(&id) != Some(&crate::s3::record_digest(&record)?) {
+                pending.insert(id);
+            }
+        }
+        let db = self.0.as_ref().ok_or("Database locked")?;
+        let last = if db.table_exists(None, "s3_status")? {
+            db.query_row("SELECT max(last) FROM s3_status", [], |r| r.get(0))?
+        } else {
+            None
+        };
+        Ok((pending, last))
+    }
+
     pub fn snapshot(&mut self) -> Result<crate::s3::Snapshot> {
+        self.snapshot_inner(true)
+    }
+
+    fn snapshot_inner(&mut self, with_files: bool) -> Result<crate::s3::Snapshot> {
         let tx = self.0.as_mut().ok_or("Database locked")?.transaction()?;
         let mut notes = std::collections::BTreeMap::new();
         let mut files = std::collections::BTreeMap::new();
@@ -606,6 +675,8 @@ impl Store {
                     .collect::<rusqlite::Result<Vec<_>>>()?;
                 notes.insert(id,json!({"time":row.get::<_,i64>(1)?,"payload":row.get::<_,String>(2)?,"refs":parts}));
             }
+        }
+        if with_files {
             let mut stmt = tx.prepare("SELECT hash,bytes FROM attachments")?;
             let mut rows = stmt.query([])?;
             while let Some(row) = rows.next()? {
@@ -702,7 +773,9 @@ impl Store {
         let mut updates = json!({});
         let tx = self.0.as_mut().unwrap().transaction()?;
         tx.execute_batch(
-            "CREATE TABLE IF NOT EXISTS s3_base(id TEXT PRIMARY KEY, digest TEXT NOT NULL);",
+            "CREATE TABLE IF NOT EXISTS s3_base(id TEXT PRIMARY KEY, digest TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS s3_status(id INTEGER PRIMARY KEY, last INTEGER NOT NULL);
+            INSERT OR REPLACE INTO s3_status VALUES(1,CAST(strftime('%s','now') AS INTEGER)*1000);",
         )?;
         for (id, n) in out.changes.as_object().ok_or("Missing updates")? {
             // A keystroke during network I/O invalidates this note's snapshot.

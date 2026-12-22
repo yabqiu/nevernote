@@ -1,3 +1,6 @@
+import { setupExport } from './markdown-export.js';
+import { checklist } from './checklist.js';
+import { setupTrash } from './trash.js';
 import { securityUI } from './security.js';
 import { overview } from './overview.js';
 import { mergeSoftLines } from './soft-breaks.js';
@@ -73,6 +76,7 @@ deleteSelected.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill
 function bindNote(row, title, key) {
   // Keep the first click's target mounted for WebKit's native dblclick.
   row.dataset.key = key;
+  visibleRows.set(key, row);
   title.ondblclick = () => openNote(key);
   const remove = deleteSelected.cloneNode(true);
   remove.onclick = () => confirmDelete(key);
@@ -117,34 +121,82 @@ function finishRemoval(list) {
   ], { duration: 240, easing: 'ease-in-out', fill: 'forwards' });
   animation.onfinish = animation.oncancel = () => row.remove();
 }
-function render(matches) {
-  if (standalone) return;
-  const keys = live();
-  const sort = $('sortNotes').value;
+const refreshTrash = setupTrash(() => notes, changes => {
+  Object.assign(notes, changes);
+  send('save', { notes: changes });
+  if (id) render(); else showOverview();
+}, key => {
+  $('search').value = '';
+  select(key);
+  revealCurrentNote();
+});
+const visibleRows = new Map();
+const listDateFormat = new Intl.DateTimeFormat('en-US');
+const titleOrder = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
+let searchRefresh;
+function compareNotes(a, b, sort) {
+  const recent = b.time - a.time;
+  if (sort === 'recent') return recent;
   if (sort === 'title' || sort === 'titleDesc') {
-    const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
-    const direction = sort === 'title' ? 1 : -1;
-    keys.sort((a, b) => direction * collator.compare(
-      notes[a].title || 'Untitled', notes[b].title || 'Untitled',
-    ));
-  } else if (sort !== 'recent') {
-    const date = sort.startsWith('created')
-      ? (note) => note.createdAt
-      : listTimestamp;
-    const direction = sort.endsWith('Asc') ? 1 : -1;
-    keys.sort((a, b) => {
-      const x = date(notes[a]), y = date(notes[b]);
-      if (!Number.isFinite(x)) return Number.isFinite(y) ? 1 : 0;
-      if (!Number.isFinite(y)) return -1;
-      return direction * (x - y);
-    });
+    const order = titleOrder.compare(a.title || 'Untitled', b.title || 'Untitled');
+    return (sort === 'title' ? order : -order) || recent;
   }
+  const date = sort.startsWith('created') ? note => note.createdAt : listTimestamp;
+  const x = date(a), y = date(b);
+  if (!Number.isFinite(x)) return Number.isFinite(y) ? 1 : recent;
+  if (!Number.isFinite(y)) return -1;
+  return (sort.endsWith('Asc') ? x - y : y - x) || recent;
+}
+function updateSummary(btn, note) {
+  const date = listTimestamp(note);
+  const fields = [note.title || 'Untitled', note.text.slice(0, 90) || 'Empty note',
+    Number.isFinite(date) ? listDateFormat.format(date) : 'Unknown'];
+  fields.forEach((value, i) => {
+    const el = btn.children[i];
+    if (el.textContent !== value) el.textContent = value;
+  });
+}
+
+// Editing a single note rarely changes the position of any other row.
+function refreshEditedRow(key, previous) {
+  if (standalone) return;
+  const list = $('list');
+  const query = $('search').value.trim().toLowerCase();
+  const note = notes[key];
+  const row = visibleRows.get(key);
+  if (query && (query !== list.dataset.query || parseSearch(query)?.titlePattern ||
+      previous.tags !== note.tags)) {
+    // Recheck full-text matches after a typing burst. Writes are still immediate.
+    clearTimeout(searchRefresh);
+    searchRefresh = setTimeout(render, 180);
+    return;
+  }
+  if (!row) return;
+  updateSummary(row.firstElementChild, note);
+  const sort = list.dataset.sort;
+  const compare = other => compareNotes(note, notes[other.dataset.key], sort);
+  const prev = row.previousElementSibling, next = row.nextElementSibling;
+  if ((!prev || (!prev.inert && compare(prev) >= 0)) &&
+      (!next || (!next.inert && compare(next) <= 0))) return;
+  const before = Array.from(list.children).find(other =>
+    other !== row && !other.inert && compare(other) < 0);
+  list.insertBefore(row, before || null);
+}
+function render(matches) {
+  clearTimeout(searchRefresh);
+  if (standalone) return;
+  refreshTrash();
   const q = $('search').value.trim().toLowerCase();
   const search = q ? parseSearch(q) : null;
   if (search?.titlePattern && !matches) {
     send('search', { query: q, words: search.words, titles: search.titles });
     return;
   }
+  const sort = $('sortNotes').value;
+  const keys = Object.keys(notes).filter(k => !notes[k].deleted &&
+    (!q || (search && (!matches || matches.has(k)) && matchesTags(notes[k],search.tags))));
+  keys.sort((a,b) => compareNotes(notes[a],notes[b],sort));
+  visibleRows.clear();
   const list = $('list');
   const scroll = list.dataset.query === q && list.dataset.sort === sort ? list.scrollTop : 0;
   list.dataset.sort = sort;
@@ -152,7 +204,6 @@ function render(matches) {
   list.replaceChildren();
   for (const k of keys) {
     const n = notes[k];
-    if (q && (!search || (matches && !matches.has(k)) || !matchesTags(n, search.tags))) continue;
     if (search?.titlePattern) {
       const row = searchResult(n, search, event => selectRow(k, event.currentTarget), k === id);
       bindNote(row, row.querySelector('b').parentElement, k);
@@ -161,12 +212,7 @@ function render(matches) {
     }
     const btn = document.createElement('button');
     btn.innerHTML = '<b></b><small></small><small></small>';
-    btn.children[0].textContent = n.title || 'Untitled';
-    btn.children[1].textContent = n.text.slice(0, 90) || 'Empty note';
-    const listDate = listTimestamp(n);
-    btn.children[2].textContent = Number.isFinite(listDate)
-      ? new Date(listDate).toLocaleDateString('en-US')
-      : 'Unknown';
+    updateSummary(btn, n);
     btn.onclick = () => selectRow(k, btn);
     const row = document.createElement('div');
     row.append(btn);
@@ -186,7 +232,7 @@ function render(matches) {
     revealCurrentNote();
   }
   $('count').textContent = q
-    ? total + (total === 1 ? ' result' : ' results')
+    ? total + (total === 1 ? ' Result' : ' Results')
     : 'Notes · ' + total;
 }
 window.createNote = () => {
@@ -429,38 +475,54 @@ edit.onchange = (e) => {
   }
 };
 let replacingCode = false;
-function save() {
+function save(event) {
   if (!ready || !id || replacingCode) return;
 
+  const previous = notes[id];
+  const titleOnly = event?.target === $('title') && typeof previous.html === 'string' &&
+    typeof previous.text === 'string' && !previous.markdown;
   notes[id] = {
-    createdAt: notes[id].createdAt,
+    createdAt: previous.createdAt,
     title: $('title').value,
     tags: tagEditor.value(),
-    text: edit.innerText.replaceAll(String.fromCharCode(8203), ''),
-    html: edit.innerHTML,
+    text: titleOnly ? previous.text : edit.innerText.replaceAll(String.fromCharCode(8203), ''),
+    html: titleOnly ? previous.html : edit.innerHTML,
     time: Date.now(),
   };
   showDates(notes[id]);
   status.textContent = 'Saving…';
   send('save', { notes: { [id]: notes[id] } });
-  render();
+  refreshEditedRow(id, previous);
 }
 window.noteChanges = (changes) => {
   if (!ready) return;
+  const keys = Object.keys(changes);
+  const key = keys[0], previous = notes[key];
+  const editOnly = keys.length === 1 && previous && !previous.deleted && !changes[key].deleted;
   Object.assign(notes, changes);
   if (!id) return showOverview();
+  if (editOnly) refreshEditedRow(key,previous);
   if (notes[id]?.deleted) {
     if (standalone) return;
     if (live().length) select(live()[0]);
-    else add();
+    else { id = null; showOverview(); }
   } else if (changes[id]) {
     const scroll = edit.scrollTop;
-    select(id);
+    select(id, !editOnly);
     edit.scrollTop = scroll;
-  } else render();
+  } else if (!editOnly) render();
 };
+const exportReply = setupExport(send, () => {
+  const query = !standalone && $('search').value.trim().toLowerCase();
+  const list = $('list');
+  const results = !query ? null : list.dataset.query !== query ? [] :
+    Array.from(list.children).filter(row => !row.inert).map(row => row.dataset.key);
+  return {ready, id, notes, keys: live(), results};
+});
 const vaultUI = securityUI(send);
-window.receive = ({ error, data, op, request, security }) => {
+window.receive = ({ error, data, op, request, security, busy }) => {
+  if (op === 'backupStatus') return prefs.backup.receive({data,error,busy});
+  if (op === 'exportResult') return exportReply({data,error});
   if (op?.startsWith('vault') || op?.startsWith('s3')) return vaultUI(op, data, error, security);
   if (op === 'formatCode') return formatReply(request, data, error);
   if (op === 'preferences' || op === 'setPreferences') {
@@ -568,8 +630,8 @@ function dialog(label, fields, action, button = 'Insert', kind = '') {
 $('cancel').onclick = () => modal.close();
 function confirmDelete(key) {
   dialog(
-    'Delete “' + (notes[key].title || 'Untitled') + '”?',
-    '',
+    'Move “' + (notes[key].title || 'Untitled') + '” to Trash?',
+    '<p>You can restore this note from Trash.</p>',
     () => {
       if (!notes[key] || notes[key].deleted) return;
       const list = $('list');
@@ -578,7 +640,8 @@ function confirmDelete(key) {
       const index = rows.findIndex(row => row.dataset.key === key);
       const neighbor = index >= 0 ? rows[index + 1] || rows[index - 1] : null;
       if (index >= 0) animateRemoval(list, rows[index], index);
-      notes[key] = { deleted: true, time: Date.now() };
+      const when = Math.max(Date.now(), notes[key].time + 1);
+      notes[key] = { ...notes[key], deleted: true, trashedAt: when, time: when };
       send('save', { notes: { [key]: notes[key] } });
       if (standalone) return;
       if (!id) return showOverview();
@@ -586,12 +649,9 @@ function confirmDelete(key) {
       if (neighbor) {
         focusAfterDelete = neighbor.dataset.key;
         select(focusAfterDelete);
-      } else if ($('search').value.trim()) {
-        id = null;
-        showOverview();
-      } else add();
+      } else { id = null; showOverview(); }
     },
-    'Delete',
+    'Move to Trash',
     'delete-note',
   );
 }
@@ -897,6 +957,7 @@ if (window.nevernoteWindows) {
   $('winSettings').onclick = () => window.openSettings();
   const fileAction = action => {
     if (action === 'new') window.createNote();
+    else if (action === 'export') window.openMarkdownExport();
     else if (action === 'import') window.openMarkdownImport();
     else if (action) send('fileMenu', { action });
   };
@@ -911,7 +972,7 @@ if (window.nevernoteWindows) {
   $('emptyOverview').textContent = $('emptyOverview').textContent.replace('⌘N', 'Ctrl+N');
   document.addEventListener('keydown', e => {
     if (!e.ctrlKey || e.altKey || e.isComposing || document.querySelector('dialog[open]')) return;
-    const action = (e.shiftKey ? {i:'import'} : {n:'new',o:'open'})[e.key.toLowerCase()];
+    const action = (e.shiftKey ? {i:'import',e:'export'} : {n:'new',o:'open'})[e.key.toLowerCase()];
     if (!action) return;
     e.preventDefault();
     if (!e.repeat) fileAction(action);
@@ -946,7 +1007,13 @@ function noteLink() {
   });
   for (const key of keys) $('targetNote').add(new Option(notes[key].title || 'Untitled', key));
 }
+const insertCheckbox = checklist(edit, () => range, save);
+$('checkboxTool').onclick = insertCheckbox;
 const blocks = [
+  ['☐', 'Checkbox', insertCheckbox, 'todo task check checklist'],
+  ['¶', 'Body', () => cmd('formatBlock','p'), 'paragraph text'],
+  ['•', 'Bullet list', () => cmd('insertUnorderedList'), 'unordered ul'],
+  ['1.', 'Numbered list', () => cmd('insertOrderedList'), 'ordered ol'],
   [
     '☑',
     'Action item',
@@ -964,9 +1031,9 @@ const blocks = [
   ],
   ['↗', 'Link to note', noteLink],
   ['▦', 'Table', () => $('table').click()],
-  ['▧', 'Image', () => $('image').click()],
+  ['▧', 'Image', () => $('image').click(), 'picture photo'],
   ['<>', 'Code block', () => $('code').click()],
-  ['↓', 'Mermaid diagram', () => $('flow').click()],
+  ['↓', 'Mermaid diagram', () => $('flow').click(), 'flowchart'],
   ['“', 'Quote', () => textBlock('Quote', (t) => '<blockquote>' + t + '</blockquote>')],
   ['—', 'Divider', () => insert('<hr>')],
   ...[1, 2, 3].map((i) => ['H' + i, 'Heading ' + i, () => cmd('formatBlock', 'h' + i)]),
@@ -981,8 +1048,14 @@ function highlight() {
 }
 search.oninput = () => {
   choices.replaceChildren();
-  for (const [symbol, label, run] of blocks) {
-    if (!label.toLowerCase().includes(search.value.toLowerCase())) continue;
+  const query = search.value.trim().replace(/^\//,'').toLowerCase();
+  const matches = blocks.map(block => {
+    const [symbol, label, , aliases = ''] = block;
+    const terms = [symbol, label, ...aliases.split(' ')].map(s => s.toLowerCase());
+    return {block, exact: query && terms.includes(query), match: terms.some(s => s.includes(query))};
+  }).filter(item => item.match);
+  if (query) matches.sort((a,b) => Number(b.exact) - Number(a.exact));
+  for (const {block:[symbol,label,run]} of matches) {
     const button = document.createElement('button');
     const icon = document.createElement('span');
     icon.textContent = symbol;
@@ -1017,12 +1090,15 @@ edit.onkeydown = (e) => {
   }
   if (e.key !== '/' || e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
   const s = getSelection();
-  if (!s.isCollapsed || !s.rangeCount || s.anchorNode.parentElement?.closest('pre,code')) return;
+  if (!s.isCollapsed || !s.rangeCount || e.defaultPrevented) return;
+  const anchor = s.anchorNode.nodeType === 1 ? s.anchorNode : s.anchorNode.parentElement;
+  if (anchor.closest('pre,code,[contenteditable=false]')) return;
   if (s.anchorNode.nodeType === 3 && /\S$/.test(s.anchorNode.data.slice(0, s.anchorOffset))) return;
   e.preventDefault();
   range = s.getRangeAt(0).cloneRange();
   const rect = range.getBoundingClientRect();
-  showMenu(rect.height ? rect : edit.getBoundingClientRect());
+  const fallback = anchor.getBoundingClientRect();
+  showMenu(rect.height ? rect : {left:fallback.left,bottom:fallback.top + 24});
 };
 search.onkeydown = (e) => {
   const count = choices.children.length;
@@ -1037,7 +1113,15 @@ search.onkeydown = (e) => {
         range.endOffset,
       );
   }
-  if (e.key === 'Enter') choices.children[current]?.click();
+  if (e.isComposing) return;
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    if (count) choices.children[current].click();
+    else {
+      menu.hidden = true;
+      cmd('insertText','/' + search.value);
+    }
+  }
   if (count && ['ArrowDown', 'ArrowUp'].includes(e.key)) {
     e.preventDefault();
     current = (current + (e.key === 'ArrowDown' ? 1 : -1) + count) % count;

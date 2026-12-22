@@ -750,7 +750,9 @@
       accent-color: var(--ui-accent, #5055ca);
       width: 16px;
       height: 16px;
-      margin-right: 10px;
+      padding: 0;
+      margin: 0 4px 0 0;
+      vertical-align: middle;
     }
     #edit .task:has(input:checked) {
       text-decoration: line-through;
@@ -904,7 +906,7 @@
     }
     #clearSearch:hover { background: var(--ui-active, #dce2ff); color: var(--ui-strong, #343885); }
     #winActions { display:flex; gap:8px; margin-bottom:10px; }
-    #winActions > * { flex:1; padding:4px; font-size:13px; }
+    #winActions > * { min-width:0; flex:1; padding:4px; font-size:13px; }
     #listHeader { margin-top: 6px; gap: 4px; flex-wrap: nowrap; }
     #count { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     #newNote {
@@ -991,10 +993,32 @@
         radial-gradient(ellipse at 77% 29%, #fff3dccc, transparent 37%),
         linear-gradient(155deg, var(--ui-active,#e2e8ff), #fff 59%, var(--ui-rail,#f5f7fc));
     }
-    .unlockLandscape {
-      position:absolute; bottom:0; left:0; width:100%; height:65%;
-      color:var(--ink); pointer-events:none;
+    .unlockBoard {
+      position:absolute; inset:0; overflow:hidden; pointer-events:none; user-select:none;
+      background:radial-gradient(#6479a420 .9px, transparent 1px) center / 21px 21px;
     }
+    .unlockBoard article {
+      position:absolute; width:clamp(255px,28vw,400px); padding:22px;
+      border:1px solid #ffffffed; border-radius:18px; background:#ffffffda;
+      box-shadow:0 14px 42px #30467112; color:var(--ui-text,#252b45);
+      font:15px/1.6 system-ui; opacity:.73;
+    }
+    .unlockBoard article:nth-child(1) {right:max(66%, 50% + 167px);top:9%;transform:rotate(-8deg)}
+    .unlockBoard article:nth-child(2) {right:max(63%, 50% + 135px);top:61%;transform:rotate(5deg)}
+    .unlockBoard article:nth-child(3) {left:max(66%, 50% + 181px);bottom:56%;transform:rotate(7deg)}
+    .unlockBoard article:nth-child(4) {left:max(67%, 50% + 175px);top:58%;transform:rotate(-6deg)}
+    .unlockBoard strong {display:block;font-size:19px;letter-spacing:-.5px;margin-bottom:12px}
+    .unlockBoard svg {display:block;width:100%;border-radius:9px;color:var(--ink)}
+    .unlockBoard small {display:inline-block;margin-top:12px;background:var(--ui-active,#e2e8ff);
+      color:var(--ink);padding:2px 10px;border-radius:12px;font-weight:600}
+    .unlockBoard i {display:inline-grid;place-content:center;width:16px;height:16px;
+      border:1.5px solid #aebace;border-radius:5px;margin:8px 10px 0 0;vertical-align:-2px}
+    .unlockBoard i:first-of-type {background:var(--ink);border-color:var(--ink);color:white}
+    .unlockBoard samp {display:block;background:var(--ui-rail,#f5f7fc);border-radius:8px;
+      padding:14px;font:14px/1.8 ui-monospace,monospace;white-space:pre}
+    .unlockBoard b {display:inline;color:var(--ink)}
+    .unlockBoard em {color:#a35c32;font-style:normal}
+    @media(max-height:520px) { .unlockBoard article {opacity:.42} }
     .unlock #vaultForm {
       position:relative; margin:auto; width:min(384px,100%); flex:none;
       box-sizing:border-box; padding:clamp(20px,4vw,34px);
@@ -1031,17 +1055,28 @@
     #s3Fields small {display:block;margin-top:6px;color:var(--ui-muted,#616e89)}
     #s3Fields[aria-busy="true"] {opacity:.75}
     #preferences:has(#syncPanel:not([hidden])) {height:min(600px,92vh)}
-    #preferences:has(#backupPanel:not([hidden])) {height:min(735px,92vh)}
+    #backupDialog {width:min(550px,94vw);max-height:92vh;overflow:auto;padding:0 24px 24px}
+    #backupDialog > header {display:flex;align-items:center;justify-content:space-between;
+      position:sticky;top:0;z-index:1;background:var(--ui-paper,#fff);padding:16px 0 8px}
+    #backupTitle {font-size:20px;margin:0}
+    #closeBackup {border:0;background:none;font-size:22px;padding:0 6px}
+    #closeBackup:hover {background:var(--ui-hover,#ecf0fb)}
+    #backupPanel p {margin:0 0 8px;font-size:13px;color:var(--ui-muted,#616e89)}
+    #backupReset {margin-left:auto}
+    #backupPanel input {margin-bottom:0}
+    @media(max-width:500px) {
+      #backupDialog #backupOptions {grid-template-columns:1fr;gap:0}
+    }
     #backupPanel {min-width:0}
     #backupOptions {display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:20px;border-bottom:1px solid var(--ui-line,#edf0f6)}
-    #preferences #backupOptions label {justify-content:flex-start;border:0;gap:8px;overflow-wrap:anywhere}
+    #backupPanel #backupOptions label {justify-content:flex-start;border:0;gap:8px;overflow-wrap:anywhere}
     #backupOptions input {flex:none}
     #backupPanel small,#backupMessage {font-size:12px;line-height:1.45;white-space:normal;overflow-wrap:anywhere;color:var(--ui-muted,#616e89)}
     #backupLocation {min-width:0;padding:9px 0}
     #backupChoose {flex:none}
     #backupPanel h4 {margin:16px 0 4px}
     #backupRetention {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:8px}
-    #preferences #backupRetention label {display:grid;gap:4px;grid-template-columns:minmax(0,1fr);border:0;font-size:13px}
+    #backupPanel #backupRetention label {display:grid;gap:4px;grid-template-columns:minmax(0,1fr);border:0;font-size:13px}
     #backupRetention input {width:100%;min-width:0;padding:6px}
     #backupSummary {display:grid;grid-template-columns:auto 1fr;gap:6px;margin:14px 0;padding:12px;border-radius:9px;background:var(--ui-rail,#f5f7fc);font-size:13px}
     #backupSummary span:nth-child(even) {text-align:right}
@@ -1098,7 +1133,21 @@
     #prefContent #prefClose { position: absolute; right: 14px; top: 12px; }
     #prefContent #prefClose:hover { background: var(--ui-hover, #ecf0fb); }
     #preferences footer { border-top: 1px solid var(--ui-line, #edf0f6); padding-top: 14px; }
+    #updatesDialog {width:min(460px,92vw);text-align:center}
+    #aboutIcon {display:block;margin:0 auto 10px}
+    #updatesTitle {margin:0;font-size:20px}
+    #updatesDialog p {margin:5px 0 0;color:var(--ui-muted,#616e89);font-size:13px}
+    #closeUpdates {margin-right:auto}
+    #updateActions button {font-size:13px;padding:7px 10px}
+    #updateStatus:empty {display:none}
+    #updateActions {margin-top:20px}
+    #updateStatus {display:block; padding:16px; margin:16px 0; border-radius:10px;
+      background:var(--ui-rail,#f5f7fc); font-size:14px; line-height:1.55; overflow-wrap:anywhere}
+    #updateStatus.error {color:#ae3344}
+    #updateActions {display:flex; gap:8px; flex-wrap:wrap}
     #prefReset { flex: none; }
+    #backupPanel label,
+    #backupPanel .syncRow,
     #preferences label,
     #preferences .syncRow {
       display: flex;
@@ -1109,11 +1158,14 @@
       border-bottom: 1px solid var(--ui-line, #edf0f6);
     }
     #defaultImportTags,
+    #backupPanel select,
+    #backupPanel button,
     #preferences select,
     #preferences button {
       font-size: 13px;
       padding: 6px 10px;
     }
+    #backupPanel input[type='checkbox'],
     #preferences input[type='checkbox'] {
       margin: 0;
       width: 17px;
@@ -1475,61 +1527,72 @@
     }
     #source::placeholder { -webkit-text-fill-color: #77819b; }
     #source::selection { background: #788afa45; }
-    #modal:has(#diagramEditor) {
-      width: min(1000px, 95vw);
-      max-height: 94vh;
+    #modal[open]:has(#diagramEditor) {
+      display:grid; grid-template-columns:minmax(0,1fr) auto;
+      align-items:center; gap:16px; padding:20px 22px;
+      width:min(1100px,96vw); max-height:94vh;
+      --diagram-line:var(--ui-line,#dce2ef);
+      --diagram-muted:var(--ui-muted,#526080);
+      --diagram-height:clamp(200px,calc(85vh - 188px),610px);
     }
-    #modal:has(#diagramEditor) h2 {
-      margin: 0 0 18px;
+    #modal:has(#diagramEditor) #fields {display:contents}
+    #modal:has(#diagramEditor) h2 {margin:0;font-size:19px;letter-spacing:-.4px}
+    #templatePicker {
+      display:flex; align-items:center; gap:10px; justify-self:end;
+      color:var(--diagram-muted);font-size:13px;font-weight:500;
     }
+    #fields #diagramTemplate {margin:0;padding:6px 10px;color:var(--ui-text,#242942)}
     #diagramEditor {
-      display: grid;
-      grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
-      gap: 16px;
-      font-size: 13px;
-      font-weight: 600;
-      color: var(--ui-muted, #485575);
+      grid-column:1/-1;display:grid;grid-template-columns:minmax(0, 43fr) minmax(0,57fr);
+      gap:14px; color:var(--diagram-muted);
     }
-    #steps,
+    #diagramEditor section {
+      border:1px solid var(--diagram-line);border-radius:11px;overflow:hidden;min-width:0;
+      background:var(--ui-paper,#fff);
+    }
+    .diagramBar {
+      display:flex;align-items:center;justify-content:space-between;
+      height:42px;padding:0 12px;font-size:13px;font-weight:600;
+      background:var(--ui-rail,#f6f8fc);border-bottom:1px solid var(--diagram-line);
+    }
+    #diagramZoom {display:flex;align-items:center;gap:2px}
+    #diagramZoom button {padding:0;min-width:26px;height:26px;background:transparent;
+      border:none;font:17px system-ui;color:inherit}
+    #diagramZoom #zoomFit {min-width:44px;font-size:12px;font-weight:500}
+    #diagramZoom button:hover {background:var(--ui-active,#e2e8ff)}
+    #diagramZoom button:disabled {opacity:.35}
+    #diagramCode,#diagramPreview {display:flex;height:var(--diagram-height)}
+    #diagramCode:focus-within {box-shadow:inset 3px 0 var(--ui-accent,#5055ca)}
+    #steps,#diagramLines {
+      font:13px/1.75 Menlo,monospace;margin:0;border:0;border-radius:0;
+      padding:14px 12px;white-space:pre;background:transparent;
+    }
+    #diagramLines {
+      text-align:right;min-width:40px;overflow:hidden;flex:none;user-select:none;
+      color:var(--diagram-muted);opacity:.68;border-right:1px solid var(--diagram-line);
+      padding-bottom:36px;
+    }
+    #steps {flex:1;min-width:0;resize:none;outline:none;box-shadow:none;
+      color:var(--ui-text,#242942);tab-size:2;overflow:auto}
     #diagramPreview {
-      height: clamp(180px, 52vh, 520px);
-      margin: 8px 0 0;
-      border-radius: 9px;
-      border: 1px solid var(--ui-line, #dce2ef);
-      padding: 15px;
-      display: block;
-      overflow: auto;
-    }
-    #steps {
-      resize: none;
-      background: var(--ui-rail, #f6f8fc);
-      font:
-        14px/1.7 Menlo,
-        monospace;
-      color: var(--ui-text, #242942);
-      tab-size: 2;
-    }
-    #diagramPreview {
-      display: flex;
-      background: var(--ui-paper, white);
+      padding:18px;overflow:auto;
+      background:radial-gradient(#8495ab29 .8px,transparent .9px) center/16px 16px;
     }
     #diagramPreview img {
-      margin: auto;
-      max-height: 100%;
-      object-fit: contain;
+      margin:auto;flex:none;max-width:none;max-height:none;
+      width:var(--zoom,100%);height:var(--zoom,100%);object-fit:contain;
     }
     #diagramStatus {
-      display: block;
-      max-height: 80px;
-      overflow: auto;
-      margin: 12px 0;
-      color: var(--ui-muted, #586480);
-      font-size: 13px;
-      white-space: pre-wrap;
+      max-height:76px;overflow:auto;color:var(--diagram-muted);font-size:12px;
+      white-space:pre-wrap;overflow-wrap:anywhere;
     }
-    #diagramStatus.invalid {
-      color: #a23323;
+    #diagramStatus.ready::before {
+      content:"";display:inline-block;width:7px;height:7px;border-radius:50%;
+      background:#359978;margin-right:7px;vertical-align:1px;
     }
+    #diagramStatus.invalid {color:#a23323}
+    #modal:has(#diagramEditor) > header {justify-content:flex-end;gap:10px}
+    #modal:has(#diagramEditor) > header button {min-width:80px;padding:7px 14px}
     #edit .mermaidSource {
       position: absolute;
       clip-path: inset(100%);
@@ -1553,10 +1616,11 @@
       #diagramEditor {
         grid-template-columns: 1fr;
       }
-      #steps,
-      #diagramPreview {
-        height: 26vh;
-      }
+      #modal[open]:has(#diagramEditor) {--diagram-height:max(135px,26vh);padding:14px;gap:10px}
+      #templatePicker {grid-column:1/-1;justify-self:start}
+      #modal:has(#diagramEditor) h2 {grid-column:1/-1}
+      #diagramStatus {grid-column:1/-1}
+      #modal:has(#diagramEditor) > header {grid-column:1/-1}
     }
     #ok:disabled {
       opacity: 0.5;
@@ -1688,8 +1752,12 @@
         <option value="new">New Note</option>
         <option value="import">Import…</option>
         <option value="export">Export…</option>
+        <hr>
+        <option value="backup">Backup…</option>
+        <hr>
         <option value="open">Open Database…</option>
         <option value="default">Open Default Database</option>
+        <option value="updates">Check for Updates…</option>
       </select>
       <button id="winSettings">Settings</button>
     </div>
@@ -2009,6 +2077,53 @@
       title="Drag to resize · Double-click to reset"
     ></button>
   </div>
+  <dialog id="backupDialog" aria-labelledby="backupTitle">
+    <header>
+      <h2 id="backupTitle">Backup</h2>
+      <button id="closeBackup" aria-label="Close backup" autofocus>×</button>
+    </header>
+    <section id="backupPanel">
+        <p>These settings apply only to this database on this computer. Backups include attachments and Trash and use the database’s encryption by default.</p>
+        <div id="backupOptions">
+          <label><input type="checkbox" id="backupPlain" aria-describedby="backupWarning">Unencrypted backups (.db)</label>
+          <label><input type="checkbox" id="backupEnabled">Automatic backup</label>
+        </div>
+        <div id="backupWarning" role="status" hidden>Anyone with the file can read your notes without a password. Applies to automatic backups and Back Up Now.</div>
+        <label>Frequency<select id="backupFrequency">
+          <option value="hourly">Hourly</option><option value="daily">Daily</option>
+          <option value="weekly">Weekly</option><option value="monthly">Monthly</option>
+        </select></label>
+        <div class="syncRow"><div id="backupLocation">Backup folder<small id="backupFolder"></small></div>
+          <button id="backupChoose">Choose…</button></div>
+        <button id="backupDefault" hidden>Use default folder</button>
+        <h4>Retention</h4>
+        <div id="backupRetention">
+          <label>Recent<input type="number" id="backupRecent" min="1" max="365" required></label>
+          <label>Weekly<input type="number" id="backupWeekly" min="0" max="52" required></label>
+          <label>Monthly<input type="number" id="backupMonthly" min="0" max="120" required></label>
+        </div>
+        <small>Keep the latest copies plus one per week and month. Set weekly or monthly to 0 to disable. Cleanup runs after a successful backup.</small>
+        <div id="backupSummary"><strong>Last backup</strong><span id="backupLast">Never</span>
+          <span>Latest size</span><span id="backupSize">—</span>
+          <span>Saved copies</span><span id="backupCount">0</span></div>
+        <div id="backupButtons"><button id="backupNow" class="primary">Back Up Now</button>
+          <button id="backupOpen">Open Folder</button>
+          <button id="backupReset">Restore defaults</button></div>
+        <output id="backupMessage" role="status"></output>
+    </section>
+  </dialog>
+  <dialog id="updatesDialog" aria-labelledby="updatesTitle">
+    <img id="aboutIcon" width="76" height="76" alt="">
+    <h2 id="updatesTitle">Nevernote</h2>
+    <p>Version <span id="aboutVersion"></span></p>
+    <p id="aboutBuild" hidden></p>
+    <output id="updateStatus" aria-live="polite"></output>
+    <div id="updateActions">
+      <button id="closeUpdates" autofocus>Close</button>
+      <button class="primary" id="checkUpdate">Check for Updates…</button>
+      <button class="primary" id="downloadUpdate" hidden>Download Update…</button>
+    </div>
+  </dialog>
   <dialog id="preferences" aria-labelledby="preferencesTitle">
     <div id="prefRail">
       <h2 id="preferencesTitle">Settings</h2>
@@ -2032,10 +2147,6 @@
         <button id="securityTab" role="tab" aria-controls="securityPanel" aria-selected="false" tabindex="-1">
           <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="10" width="16" height="12" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3m-5 4v4"/></svg>
           Security
-        </button>
-        <button id="backupTab" role="tab" aria-controls="backupPanel" aria-selected="false" tabindex="-1">
-          <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l3 2"/></svg>
-          Backup
         </button>
         <button id="syncTab" role="tab" aria-controls="syncPanel" aria-selected="false" tabindex="-1">
           <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10a8 8 0 0 1 14-3l2 2m0-5v5h-5M20 14a8 8 0 0 1-14 3l-2-2m0 5v-5h5"/></svg>
@@ -2113,40 +2224,11 @@
           <button class="primary" id="enableVault">Enable encryption…</button>
         </div>
         <div id="secureDb" hidden>
-          <p>Encrypted with SQLCipher. Keep the .nnkeys file beside the database. For an encrypted copy, leave Unencrypted backups off in Settings → Backup.</p>
+          <p>Encrypted with SQLCipher. Keep the .nnkeys file beside the database. For an encrypted copy, leave Unencrypted backups off in File → Backup.</p>
           <p>Enter your master password each time you open this database.</p>
           <button id="changeVault">Change master password…</button>
         </div>
         <output id="securityResult" aria-live="polite"></output>
-      </section>
-      <section id="backupPanel" role="tabpanel" aria-labelledby="backupTab" hidden>
-        <h3>Backup</h3>
-        <p>These settings apply only to this database on this computer. Backups include attachments and Trash and use the database’s encryption by default.</p>
-        <div id="backupOptions">
-          <label><input type="checkbox" id="backupPlain" aria-describedby="backupWarning">Unencrypted backups (.db)</label>
-          <label><input type="checkbox" id="backupEnabled">Automatic backup</label>
-        </div>
-        <div id="backupWarning" role="status" hidden>Anyone with the file can read your notes without a password. Applies to automatic backups and Back Up Now.</div>
-        <label>Frequency<select id="backupFrequency">
-          <option value="hourly">Hourly</option><option value="daily">Daily</option>
-          <option value="weekly">Weekly</option><option value="monthly">Monthly</option>
-        </select></label>
-        <div class="syncRow"><div id="backupLocation">Backup folder<small id="backupFolder"></small></div>
-          <button id="backupChoose">Choose…</button></div>
-        <button id="backupDefault" hidden>Use default folder</button>
-        <h4>Retention</h4>
-        <div id="backupRetention">
-          <label>Recent<input type="number" id="backupRecent" min="1" max="365" required></label>
-          <label>Weekly<input type="number" id="backupWeekly" min="0" max="52" required></label>
-          <label>Monthly<input type="number" id="backupMonthly" min="0" max="120" required></label>
-        </div>
-        <small>Keep the latest copies plus one per week and month. Set weekly or monthly to 0 to disable. Cleanup runs after a successful backup.</small>
-        <div id="backupSummary"><strong>Last backup</strong><span id="backupLast">Never</span>
-          <span>Latest size</span><span id="backupSize">—</span>
-          <span>Saved copies</span><span id="backupCount">0</span></div>
-        <div id="backupButtons"><button id="backupNow" class="primary">Back Up Now</button>
-          <button id="backupOpen">Open Folder</button></div>
-        <output id="backupMessage" role="status"></output>
       </section>
       <section id="syncPanel" role="tabpanel" aria-labelledby="syncTab" hidden>
         <h3 id="syncHeading">Sync</h3>
@@ -2204,13 +2286,45 @@
     </div>
   </dialog>
   <dialog id="vaultDialog" aria-labelledby="vaultTitle">
-    <svg class="unlockArt unlockLandscape" aria-hidden="true" viewBox="0 0 1440 600" preserveAspectRatio="none" fill="currentColor">
-      <path opacity=".055" d="M0 60 Q180 95 410 260 T950 245 T1440 90 V600 H0Z"/>
-      <path opacity=".075" d="M0 195 C310 200 360 455 815 315 S1220 195 1440 265 V600 H0Z"/>
-      <path opacity=".095" d="M0 245 C200 280 350 510 830 405 S1220 265 1440 195 V600 H0Z"/>
-      <path opacity=".12" d="M0 455 C470 210 800 660 1440 340 V600 H0Z"/>
-      <path opacity=".14" d="M0 500 C510 680 1010 315 1440 480 V600 H0Z"/>
-    </svg>
+    <div class="unlockArt unlockBoard" aria-hidden="true" inert>
+      <article>
+        <strong>Lake Como journal</strong>
+        <svg viewBox="0 0 300 146">
+          <path fill="#cadff4" d="M0 0H300V146H0Z"/>
+          <circle cx="197" cy="42" r="24" fill="#ffda99"/>
+          <path fill="#98b6dc" d="M0 84 65 26 106 62 141 32 210 92 267 49 300 68V146H0Z"/>
+          <path fill="#fff" d="m43 46 22-20 21 19-14-4-8 6-6-6z"/>
+          <path fill="currentColor" opacity=".65" d="M0 45 118 96 211 70 236 77 300 40V146H0Z"/>
+          <path fill="#87c6d6" d="M0 96H300V146H0Z"/>
+          <path fill="#fff" d="M182 101h32l-5 6h-22zm15-3V72l-14 26zm3 0V78l11 20z"/>
+          <path stroke="white" opacity=".75" stroke-linecap="round" d="M165 113h43m-19 6h32m-56 6h32M57 111h35m-22 8h30"/>
+        </svg>
+        <small># Travel</small> <small># Italy</small>
+      </article>
+      <article>
+        <strong>Weekend plans</strong>
+        <i>✓</i>Book train tickets<br>
+        <i></i>Pack the camera<br>
+        <i></i>Download trail maps
+      </article>
+      <article>
+        <strong>Publishing workflow</strong>
+        <svg viewBox="0 0 300 142" fill="none" stroke="currentColor" stroke-width="1.6">
+          <path d="M68 56H99m-6-5 6 5-6 5m94-5h36m-6-5 6 5-6 5m-74 37v26H33V78m-5 6 5-6 5 6"/>
+          <rect x="1" y="36" width="66" height="40" rx="9" fill="currentColor" fill-opacity=".12"/>
+          <path fill="#fff0ce" stroke="#dda64e" d="M143 14 186 56 143 98 100 56Z"/>
+          <rect x="225" y="36" width="74" height="40" rx="9" fill="currentColor" fill-opacity=".12"/>
+          <g fill="#354564" stroke="none" font-size="13" text-anchor="middle">
+            <text x="34" y="61">Draft</text><text x="143" y="61">Review</text><text x="262" y="61">Publish</text>
+          </g>
+        </svg>
+      </article>
+      <article>
+        <strong>Code snippets</strong>
+        <samp><b>def</b> greet(name):<br>  <b>return</b> <em>f"Hi, {name}"</em><br><br>greet(<em>"World"</em>)</samp>
+        <small># Python</small>
+      </article>
+    </div>
     <form id="vaultForm" autocomplete="off">
       <svg class="unlockArt unlockMark" aria-hidden="true" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
         <rect x="4" y="10" width="16" height="11" rx="3"/>

@@ -1,7 +1,7 @@
 {
   "private": true,
   "scripts": {
-    "build": "esbuild src/app.js --bundle --minify --outfile=src/bundle.js"
+    "build": "esbuild src/app.js --loader:.svg=dataurl --bundle --minify --outfile=src/bundle.js"
   },
   "devDependencies": {
     "dompurify": "^3.3.0",

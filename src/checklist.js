@@ -2,14 +2,20 @@ const box = '<input type="checkbox" contenteditable="false" aria-label="Mark com
 function task() {
   const row = document.createElement('div');
   row.className = 'task';
-  row.innerHTML = box + ' ';
+  // WebKit collapses a trailing normal space back to the checkbox boundary.
+  row.innerHTML = box + '&nbsp;';
   return row;
 }
 
 export function checklist(edit, selection, save) {
   function focus(row, offset) {
     edit.focus();
-    getSelection().collapse(row, offset);
+    const previous = row.childNodes[offset - 1];
+    if (previous?.nodeType === Node.TEXT_NODE) {
+      getSelection().collapse(previous, previous.length);
+    } else {
+      getSelection().collapse(row, offset);
+    }
     row.scrollIntoView({block:'nearest'});
     save();
   }

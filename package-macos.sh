@@ -7,9 +7,7 @@ cp assets/Nevernote.icns "$dest/Resources/Nevernote.icns"
 cp target/release/nevernote "$dest/MacOS/nevernote.new"
 chmod +x "$dest/MacOS/nevernote.new"
 mv -f "$dest/MacOS/nevernote.new" "$dest/MacOS/nevernote"
-# AppKit reads Credits.rtf when opening the standard About panel.
-built=$(date '+%Y-%m-%d %H:%M:%S %Z')
-printf '%s\n' "{\rtf1\ansi\qc\fs24 Built $built}" > "$dest/Resources/Credits.rtf"
+date '+%Y-%m-%d %H:%M:%S %Z' > "$dest/Resources/BuildTime.txt"
 version=$(sed -n 's/^version = "\([^"]*\)"$/\1/p' Cargo.toml | head -1)
 test -n "$version"
 cat > "$dest/Info.plist" <<PLIST

@@ -5,6 +5,7 @@ const { chromium } = require('playwright'),
   const b = await chromium.launch({ channel: 'chrome' });
   try {
     const p = await b.newPage();
+    await p.evaluate(() => { window.appVersion = '0.0.6'; window.buildTime = '2026-12-21 12:00:00 CST'; });
     p.setDefaultTimeout(3000);
     p.on('pageerror', console.error);
     await p.evaluate(
@@ -103,7 +104,7 @@ const { chromium } = require('playwright'),
       await p.click('#winSettings');
       assert(await p.isVisible('#preferences'));
       await p.click('#prefClose');
-      assert.equal(await p.locator('#winFile option[value="backup"]').count(),0);
+      assert.equal(await p.locator('#winFile option[value="backup"]').count(),1);
       await p.selectOption('#winFile', 'open');
       assert.equal(await p.evaluate(()=>window.last.action), 'open');
       await p.keyboard.press('Control+,');
@@ -722,9 +723,9 @@ const { chromium } = require('playwright'),
     await p.click('#ok');
     assert.equal(await p.innerText('#edit .panel'), 'Important');
     await p.click('#plus');
-    await p.click('text=Action item');
-    await p.fill('#blockText', 'Review');
-    await p.click('#ok');
+    assert.equal(await p.locator('#choices button:has-text("Action item")').count(), 0);
+    await p.click('#choices button:has-text("Checkbox")');
+    await p.keyboard.type('Review');
     await p.check('#edit input');
     await p.click('#plus');
     await p.click('text=Link to note');
@@ -912,13 +913,44 @@ const { chromium } = require('playwright'),
     assert.equal(await p.locator('#preferences [role=tabpanel]:visible').count(),1);
     const normalViewport = p.viewportSize();
     await p.setViewportSize({width:620,height:480});
-    for (const category of ['appearance','list','import','sync','backup','editor']) {
+    for (const category of ['appearance','list','import','sync','editor']) {
       await p.click('#' + category + 'Tab');
       assert(await p.locator('#prefContent').evaluate(el => el.scrollWidth <= el.clientWidth));
       assert(await p.locator('#prefRail').evaluate(el => el.scrollWidth <= el.clientWidth));
     }
-    assert.equal(await p.locator('#backupTab + #syncTab').count(),1);
-    await p.click('#backupTab');
+    assert.equal(await p.locator('#preferences #checkUpdate,#updatesTab,#updatesPanel').count(),0);
+    await p.click('#prefClose');
+    await p.evaluate(()=>window.openAbout());
+    assert.equal(await p.textContent('#updatesTitle'),'Nevernote');
+    assert.equal(await p.textContent('#aboutVersion'),'0.0.6');
+    assert.match(await p.textContent('#aboutBuild'),/Built 2026-12-21/);
+    assert(await p.isHidden('#downloadUpdate'));
+    assert.equal(await p.textContent('#updateStatus'),'');
+    await p.click('#checkUpdate');
+    assert(await p.isHidden('#preferences'));
+    assert(await p.isVisible('#updatesDialog'));
+    assert.equal(await p.evaluate(()=>window.last.op),'checkUpdate');
+    await p.evaluate(()=>receive({op:'updateResult',data:{newer:true,tag:'0.0.10',latest:'0.0.10',digest:'abc'}}));
+    await p.click('#downloadUpdate');
+    assert.equal(await p.evaluate(()=>window.last.tag),'0.0.10');
+    await p.evaluate(()=>receive({op:'updateResult',data:{cancelled:true}}));
+    assert(await p.isEnabled('#downloadUpdate'));
+    await p.click('#downloadUpdate');
+    await p.evaluate(()=>receive({op:'updateResult',data:{newer:true,name:'Nevernote-test.zip',saved:'/Downloads'}}));
+    assert(await p.isVisible('#updatesTitle'));
+    assert.match(await p.textContent('#updateStatus'),/Verified Nevernote-test.zip in .Downloads/);
+    assert(await p.isHidden('#downloadUpdate'));
+    await p.click('#checkUpdate');
+    await p.evaluate(()=>receive({op:'updateResult',data:{latest:'0.0.6',newer:false}}));
+    assert(await p.isHidden('#downloadUpdate'));
+    assert.match(await p.textContent('#updateStatus'),/up to date/);
+    await p.click('#closeUpdates');
+    assert(await p.isHidden('#updatesDialog'));
+    assert.equal(await p.locator('#backupTab,#preferences #backupPanel').count(),0);
+    await p.evaluate(()=>window.openBackup());
+    assert(await p.isVisible('#backupDialog'));
+    assert(await p.isHidden('#preferences'));
+    assert(await p.locator('#backupDialog').evaluate(el => el.scrollWidth <= el.clientWidth));
     assert.equal(await p.locator('#backupSkip,#backupImport').count(),0);
     assert.equal(await p.inputValue('#backupFrequency'),'daily');
     assert(!(await p.isChecked('#backupEnabled')));
@@ -945,10 +977,14 @@ const { chromium } = require('playwright'),
     assert.equal(await p.innerText('#backupCount'),'0');
     assert.equal(await p.innerText('#backupLast'),'Never');
     assert.equal(await p.innerText('#backupSize'),'—');
-    await p.click('#editorTab');
-    await p.click('#backupTab');
+    await p.click('#closeBackup');
+    assert(await p.isHidden('#backupDialog'));
+    await p.evaluate(()=>window.openBackup());
     assert.equal(await p.inputValue('#backupFrequency'),'weekly');
     assert(!(await p.isChecked('#backupEnabled')));
+    await p.keyboard.press('Escape');
+    assert(await p.isHidden('#backupDialog'));
+    await p.evaluate(()=>window.openSettings());
     await p.click('#editorTab');
     await p.setViewportSize(normalViewport);
     await p.selectOption('#editorSize', '20');
@@ -1168,6 +1204,12 @@ const { chromium } = require('playwright'),
     assert.equal(await img.evaluate((el) => getComputedStyle(el).float), 'none');
     await p.dblclick('#imageGrip');
     assert.equal((await img.boundingBox()).width, 400);
+    await img.click();
+    await p.keyboard.press('Delete');
+    assert.equal(await img.count(), 0);
+    assert((await p.textContent('#edit')).includes('abc'));
+    await p.evaluate(() => document.execCommand('undo'));
+    assert.equal(await img.count(), 1);
     await p.evaluate(() => window.createNote());
     const created = await p.getAttribute('#createdAt', 'datetime');
     assert(created);
@@ -1265,9 +1307,52 @@ const { chromium } = require('playwright'),
     await p.evaluate(() => window.createNote());
     await p.click('#edit');
     await p.click('#flow');
+    assert.equal(await p.inputValue('#diagramTemplate'),'Flowchart');
+    for (const name of ['Simple flowchart','Sequence diagram','Class diagram','State diagram','ER diagram','Gantt chart','Pie chart','Flowchart']) {
+      await p.selectOption('#diagramTemplate',name);
+      await p.waitForSelector('#diagramPreview img');
+      assert(await p.isEnabled('#ok'), name);
+      assert.equal(await p.innerText('#zoomFit'),'Fit');
+      assert.equal(await p.locator('#diagramLines').evaluate(el=>el.textContent.split('\n').length),
+        (await p.inputValue('#steps')).split('\n').length);
+      if (name === 'Gantt chart') {
+        const dense = (await p.inputValue('#steps')).replace('3day','1day');
+        await p.fill('#steps', dense);
+        await p.waitForSelector('#ok:enabled');
+        const ticks = await p.locator('#diagramPreview img').evaluate(img => {
+          const doc = new DOMParser().parseFromString(atob(img.src.split(',')[1]), 'image/svg+xml');
+          return Array.from(doc.querySelectorAll('g.grid g.tick'), tick =>
+            parseFloat(tick.getAttribute('transform').slice('translate('.length)));
+        });
+        assert(ticks.length >= 2 && ticks.every((x,i) => !i || x - ticks[i-1] >= 56));
+        assert.equal(await p.inputValue('#steps'), dense);
+      }
+      if (name === 'Pie chart') {
+        await p.click('#zoomIn');
+        assert.equal(await p.innerText('#zoomFit'),'125%');
+        assert(await p.locator('#diagramPreview').evaluate(el=>el.scrollWidth > el.clientWidth));
+        await p.click('#zoomFit');
+        assert.equal(await p.innerText('#zoomFit'),'Fit');
+        await p.click('#zoomOut');
+        assert.equal(await p.innerText('#zoomFit'),'75%');
+      }
+    }
     await p.click('#ok');
     await charts.first().dblclick();
-    assert.equal(await p.inputValue('#steps'), 'flowchart TD\n    A[Start] --> B[Review]\n    B --> C[Publish]');
+    assert.equal(await p.inputValue('#diagramTemplate'),'Current diagram');
+    await p.selectOption('#diagramTemplate','Pie chart');
+    await p.fill('#steps','pie\n    "Test" : 1');
+    await p.selectOption('#diagramTemplate','Flowchart');
+    await p.selectOption('#diagramTemplate','Pie chart');
+    assert.equal(await p.inputValue('#steps'),'pie\n    "Test" : 1');
+    await p.selectOption('#diagramTemplate','Current diagram');
+    assert.equal(await p.inputValue('#steps'), `flowchart TD
+    A([Draft article]) --> B[Peer review]
+    B --> C{Decision}
+    C -->|Approve| D([Publish])
+    C -->|Request changes| E[Revise draft]
+    E --> B
+    C -->|Reject| F([Archive])`);
     await p.click('#cancel');
     const graph = charts.first().locator('img');
     await graph.hover();
@@ -1327,6 +1412,14 @@ const { chromium } = require('playwright'),
     assert.equal(await graph.evaluate(el => getComputedStyle(el).outlineStyle), 'none');
     await p.click('#imageLayout [data-wrap="inline"]');
     assert.equal(await charts.first().evaluate(el => getComputedStyle(el).float), 'none');
+    await graph.click();
+    await p.keyboard.press('Backspace');
+    assert.equal(await charts.count(),0);
+    assert.equal(await p.locator('#edit .mermaidSource').count(),0);
+    assert((await p.textContent('#edit')).includes('Diagram wrapping'));
+    await p.evaluate(() => document.execCommand('undo'));
+    assert.equal(await charts.count(),1);
+    assert.match(await charts.first().textContent(),/Draft article/);
     for (const shortcut of ['Meta+Backslash', 'Control+Backslash']) {
       await p.focus('#edit');
       await p.keyboard.press(shortcut);
@@ -1503,11 +1596,34 @@ const { chromium } = require('playwright'),
     assert.match(await p.innerText('#nextSync'),/2027/);
     await p.click('#prefClose');
     await p.fill('#edit','');
+    await p.keyboard.type('/');
+    assert.equal(await p.textContent('#edit'),'/');
+    assert(await p.isVisible('#blocks'));
+    await p.keyboard.press('Escape');
+    assert(await p.isHidden('#blocks'));
+    assert.equal(await p.textContent('#edit'),'/');
+    await p.keyboard.type(' / /usr/local // abc/def');
+    assert.equal((await p.innerText('#edit')).replaceAll('\u00a0',' '),'/ / /usr/local // abc/def');
+    assert(await p.isHidden('#blocks'));
+    await p.fill('#edit','');
     await p.keyboard.type('/todo');
     await p.keyboard.press('Enter');
+    assert(!(await p.textContent('#edit')).includes('/todo'));
+    async function checkTaskCaret() {
+      assert(await p.evaluate(() => {
+        const selection = getSelection();
+        const box = document.querySelector('#edit .task:last-of-type input');
+        const caret = selection.getRangeAt(0).getBoundingClientRect();
+        const bounds = box.getBoundingClientRect();
+        return selection.isCollapsed && selection.anchorNode === box.nextSibling &&
+          caret.left > bounds.right && caret.top < bounds.bottom && caret.bottom > bounds.top;
+      }));
+    }
+    await checkTaskCaret();
     await p.keyboard.type('Buy milk');
     await p.keyboard.press('Enter');
     assert.equal(await p.locator('#edit .task').count(),2);
+    await checkTaskCaret();
     await p.keyboard.press('Enter');
     assert.equal(await p.locator('#edit .task').count(),1);
     await p.click('#edit .task input');
@@ -1550,6 +1666,9 @@ const { chromium } = require('playwright'),
     await p.click('#edit');
     await p.click('#checkboxTool');
     assert.equal(await p.locator('#edit .task').count(),1);
+    await checkTaskCaret();
+    await p.keyboard.type('First');
+    assert.equal((await p.textContent('#edit .task')).trim(),'First');
     await p.fill('#edit','');
     async function importFile(body, extra) {
       await p.evaluate(() => window.openMarkdownImport());

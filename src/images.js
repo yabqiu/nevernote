@@ -113,13 +113,39 @@ export function imageResize(edit, save) {
   };
   document.addEventListener('keydown', (e) => {
     if (!image || drag) return;
+    if ((e.key === 'Delete' || e.key === 'Backspace') && !e.isComposing &&
+        !e.defaultPrevented && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey &&
+        !frame.hidden && edit.contains(item) && !document.querySelector('dialog[open]') &&
+        (edit.contains(e.target) || frame.contains(e.target) || e.target === document.body)) {
+      e.preventDefault();
+      e.stopPropagation();
+      // Select the whole diagram (including its source) for a single native undo.
+      const target = item;
+      hide();
+      edit.focus({preventScroll:true});
+      // Block-level non-editable nodes can be skipped by the native delete command.
+      const display = target.style.display;
+      if (target.hasAttribute('data-flow')) target.style.display = 'inline-block';
+      const range = document.createRange();
+      range.selectNode(target);
+      const selection = getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      document.execCommand('delete');
+      target.style.display = display;
+      if (edit.contains(target)) {
+        target.remove();
+        save();
+      }
+      return;
+    }
     if (layout.contains(e.target) && e.key !== 'Escape') return;
     if (e.target === grip && ['ArrowLeft', 'ArrowRight'].includes(e.key)) {
       e.preventDefault();
       resize(image.getBoundingClientRect().width + (e.key === 'ArrowLeft' ? -10 : 10));
       save();
     } else if (e.key !== 'Tab') hide();
-  });
+  }, true);
   return hide;
 }
 

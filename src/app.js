@@ -11,6 +11,8 @@ import { tableTools } from './tables.js';
 import { prepareFlow, diagramDialog } from './mermaid-editor.js';
 import { matchesTags, parseSearch, searchResult } from './search.js';
 import { imageResize, imageCaret } from './images.js';
+import { setupBackup } from './backup.js';
+import { setupUpdates } from './updates.js';
 import { preferences } from './preferences.js';
 import { createTags, searchTags, tagQuery } from './tags.js';
 import { codeBlocks, codeLanguage, setupCodeEditor, highlight as highlightCode } from './code-blocks.js';
@@ -521,7 +523,8 @@ const exportReply = setupExport(send, () => {
 });
 const vaultUI = securityUI(send);
 window.receive = ({ error, data, op, request, security, busy }) => {
-  if (op === 'backupStatus') return prefs.backup.receive({data,error,busy});
+  if (op === 'updateResult') return updateResult(data, error);
+  if (op === 'backupStatus') return backup.receive({data,error,busy});
   if (op === 'exportResult') return exportReply({data,error});
   if (op?.startsWith('vault') || op?.startsWith('s3')) return vaultUI(op, data, error, security);
   if (op === 'formatCode') return formatReply(request, data, error);
@@ -945,6 +948,8 @@ edit.addEventListener('keydown', (e) => {
   }
 });
 document.body.inert = true;
+const backup = setupBackup(send);
+const updateResult = setupUpdates(send);
 const prefs = preferences(
   send,
   () => {
@@ -956,7 +961,9 @@ if (window.nevernoteWindows) {
   $('winActions').hidden = false;
   $('winSettings').onclick = () => window.openSettings();
   const fileAction = action => {
-    if (action === 'new') window.createNote();
+    if (action === 'backup') window.openBackup();
+    else if (action === 'updates') window.checkForUpdates();
+    else if (action === 'new') window.createNote();
     else if (action === 'export') window.openMarkdownExport();
     else if (action === 'import') window.openMarkdownImport();
     else if (action) send('fileMenu', { action });
@@ -1014,15 +1021,6 @@ const blocks = [
   ['¶', 'Body', () => cmd('formatBlock','p'), 'paragraph text'],
   ['•', 'Bullet list', () => cmd('insertUnorderedList'), 'unordered ul'],
   ['1.', 'Numbered list', () => cmd('insertOrderedList'), 'ordered ol'],
-  [
-    '☑',
-    'Action item',
-    () =>
-      textBlock(
-        'Action item',
-        (t) => '<div class="task"><input type="checkbox" contenteditable="false"> ' + t + '</div>',
-      ),
-  ],
   ['i', 'Info panel', () => textBlock('Info panel', (t) => '<div class="panel">' + t + '</div>')],
   [
     '!',
@@ -1042,6 +1040,7 @@ const menu = $('blocks'),
   search = $('findBlock'),
   choices = $('choices');
 let current = 0;
+let slashRange = null;
 function highlight() {
   Array.from(choices.children).forEach((el, i) => el.classList.toggle('current', i === current));
   choices.children[current]?.scrollIntoView({ block: 'nearest' });
@@ -1060,8 +1059,16 @@ search.oninput = () => {
     const icon = document.createElement('span');
     icon.textContent = symbol;
     button.append(icon, label);
+    button.onmousedown = e => e.preventDefault();
     button.onclick = () => {
       menu.hidden = true;
+      if (slashRange) {
+        const token = slashRange;
+        slashRange = null;
+        if (!edit.contains(token.startContainer) || token.toString() !== '/' + search.value) return;
+        range = token;
+        cmd('delete');
+      }
       run();
     };
     choices.append(button);
@@ -1070,14 +1077,17 @@ search.oninput = () => {
   current = 0;
   highlight();
 };
-function showMenu(rect) {
-  menu.hidden = false;
-  search.value = '';
+function showMenu(rect, token = null) {
+  slashRange = token;
+  search.hidden = !!token;
+  search.value = token ? token.toString().slice(1) : '';
   search.oninput();
+  menu.hidden = !!token && !choices.children.length;
+  if (menu.hidden) return;
   menu.style.left = Math.max(0, Math.min(rect.left, innerWidth - menu.offsetWidth - 8)) + 'px';
   menu.style.top =
     Math.max(0, Math.min(rect.bottom + 6, innerHeight - menu.offsetHeight - 8)) + 'px';
-  search.focus();
+  if (!token) search.focus();
 }
 $('plus').onclick = () => showMenu($('plus').getBoundingClientRect());
 edit.onkeydown = (e) => {
@@ -1088,20 +1098,43 @@ edit.onkeydown = (e) => {
     if (document.execCommand('insertLineBreak')) e.preventDefault();
     return;
   }
-  if (e.key !== '/' || e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
-  const s = getSelection();
-  if (!s.isCollapsed || !s.rangeCount || e.defaultPrevented) return;
-  const anchor = s.anchorNode.nodeType === 1 ? s.anchorNode : s.anchorNode.parentElement;
-  if (anchor.closest('pre,code,[contenteditable=false]')) return;
-  if (s.anchorNode.nodeType === 3 && /\S$/.test(s.anchorNode.data.slice(0, s.anchorOffset))) return;
-  e.preventDefault();
-  range = s.getRangeAt(0).cloneRange();
-  const rect = range.getBoundingClientRect();
-  const fallback = anchor.getBoundingClientRect();
-  showMenu(rect.height ? rect : {left:fallback.left,bottom:fallback.top + 24});
 };
+
+// Keep literal text in the editor until a command is explicitly chosen.
+edit.addEventListener('input', e => {
+  const continuing = slashRange && !menu.hidden;
+  if (!continuing && e.data !== '/') return;
+  menu.hidden = true;
+  const s = getSelection();
+  const node = s.anchorNode;
+  if (e.isComposing || !s.isCollapsed || node?.nodeType !== Node.TEXT_NODE ||
+      !edit.contains(node) || node.parentElement.closest('pre,code,[contenteditable=false]')) return;
+  const match = node.data.slice(0, s.anchorOffset).match(/(?:^|\s)(\/[a-z0-9]*)$/i);
+  if (!match) return;
+  const token = s.getRangeAt(0).cloneRange();
+  token.setStart(node, s.anchorOffset - match[1].length);
+  showMenu(token.getBoundingClientRect(), token);
+});
+edit.addEventListener('keydown', e => {
+  if (menu.hidden || !slashRange || e.isComposing) return;
+  if (e.key === 'Escape') {
+    menu.hidden = true;
+    e.preventDefault();
+  } else if (['ArrowUp', 'ArrowDown'].includes(e.key)) {
+    navigateChoices(e);
+  } else if (e.key === 'Enter' && !e.shiftKey && (search.value || current)) {
+    e.preventDefault();
+    choices.children[current].click();
+  } else if (e.key === 'Enter' || e.key === 'Tab' || e.metaKey || e.ctrlKey ||
+      ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) {
+    menu.hidden = true;
+  } else return;
+  if (e.defaultPrevented) e.stopImmediatePropagation();
+}, true);
+edit.addEventListener('blur', () => {
+  if (slashRange) menu.hidden = true;
+});
 search.onkeydown = (e) => {
-  const count = choices.children.length;
   if (e.key === 'Escape') {
     menu.hidden = true;
     edit.focus();
@@ -1116,12 +1149,16 @@ search.onkeydown = (e) => {
   if (e.isComposing) return;
   if (e.key === 'Enter') {
     e.preventDefault();
-    if (count) choices.children[current].click();
+    if (choices.children.length) choices.children[current].click();
     else {
       menu.hidden = true;
       cmd('insertText','/' + search.value);
     }
   }
+  navigateChoices(e);
+};
+function navigateChoices(e) {
+  const count = choices.children.length;
   if (count && ['ArrowDown', 'ArrowUp'].includes(e.key)) {
     e.preventDefault();
     current = (current + (e.key === 'ArrowDown' ? 1 : -1) + count) % count;

@@ -1,6 +1,6 @@
 const $ = (id) => document.getElementById(id);
 export function setupBackup(send) {
-  const panel = $('backupPanel'),
+  const dialog = $('backupDialog'), panel = $('backupPanel'),
     message = $('backupMessage');
   const fields = {
     enabled: 'Enabled',
@@ -13,11 +13,18 @@ export function setupBackup(send) {
   const controls = Object.entries(fields).map(([key, id]) => [key, $('backup' + id)]);
   const refresh = () => send('backupStatus');
   function refreshVisibleBackups() {
-    if ($('preferences').open && !panel.hidden && !document.hidden) refresh();
+    if (dialog.open && !document.hidden) refresh();
   }
+  window.openBackup = () => {
+    if (document.body.inert || dialog.open || document.querySelector('dialog[open]:not(#preferences)')) return;
+    dialog.showModal();
+    dialog.scrollTop = 0;
+    refresh();
+  };
+  $('closeBackup').onclick = () => dialog.close();
   window.addEventListener('focus', refreshVisibleBackups);
   document.addEventListener('visibilitychange', refreshVisibleBackups);
-  for (const op of ['backupChoose', 'backupDefault', 'backupNow', 'backupOpen']) {
+  for (const op of ['backupChoose', 'backupDefault', 'backupNow', 'backupOpen', 'backupReset']) {
     $(op).onclick = () => send(op);
   }
   function updateOptions() {
@@ -64,5 +71,5 @@ export function setupBackup(send) {
           ? 'Automatic backups run while Nevernote is open and unlocked.'
           : 'Automatic backups are off.');
   }
-  return { refresh, receive };
+  return { receive };
 }

@@ -20,6 +20,8 @@ enum Message {
     Request(WindowId, Value),
     Reply(WindowId, Value),
     Settings,
+    About,
+    Backup,
     NewNote,
     ImportMarkdown,
     ExportMarkdown,
@@ -140,7 +142,10 @@ impl View {
                     }
                 }
             })
-            .with_initialization_script(format!("window.standaloneNote = {};", json!(note)))
+            .with_initialization_script(format!(
+                "window.standaloneNote = {}; window.appVersion = {}; window.buildTime = {};",
+                json!(note), json!(env!("CARGO_PKG_VERSION")), json!(build_time())
+            ))
             .with_ipc_handler(move |req| {
                 if let Ok(msg) = serde_json::from_str(req.body()) {
                     let _ = proxy.send_event(Message::Request(id, msg));
@@ -399,11 +404,15 @@ pub fn run(default_path: PathBuf) {
                 }
                 return;
             }
-            Event::UserEvent(Message::Settings) => {
+            Event::UserEvent(action @ (Message::Settings | Message::About | Message::Backup)) => {
                 if let Some(v) = views.values().find(|v| v.window.is_focused())
                     .or_else(|| views.values().find(|v| v.note.is_none())) {
                     v.reveal();
-                    let _ = v.web.evaluate_script("window.openSettings?.()");
+                    let _ = v.web.evaluate_script(match action {
+                        Message::About => "window.openAbout?.()",
+                        Message::Backup => "window.openBackup?.()",
+                        _ => "window.openSettings?.()",
+                    });
                 }
                 return;
             }
@@ -519,6 +528,25 @@ pub fn run(default_path: PathBuf) {
                 if !views.contains_key(&id) { return; }
                 let operation = msg["op"].clone();
                 let op = operation.as_str().unwrap_or_default();
+
+                if matches!(op, "checkUpdate" | "downloadUpdate") {
+                    let folder = if op == "downloadUpdate" {
+                        let Some(dir) = crate::export::folder("Save Nevernote update") else {
+                            views[&id].receive(&json!({"op":"updateResult","data":{"cancelled":true}}));
+                            return;
+                        };
+                        Some(dir)
+                    } else { None };
+                    let proxy = proxy.clone();
+                    std::thread::spawn(move || {
+                        let reply = match crate::updates::run(folder.as_deref(), &msg) {
+                            Ok(data) => json!({"op":"updateResult","data":data}),
+                            Err(e) => json!({"op":"updateResult","error":e.to_string()}),
+                        };
+                        let _ = proxy.send_event(Message::Reply(id, reply));
+                    });
+                    return;
+                }
 
                 if op.starts_with("backup") {
                     let result=(||->crate::vault::Result<Option<Value>>{
@@ -966,12 +994,7 @@ fn install_menu(
     let target = MenuTarget::alloc(mtm).set_ivars(proxy);
     // SAFETY: MenuTarget inherits NSObject's designated initializer.
     let target: objc2::rc::Retained<MenuTarget> = unsafe { objc2::msg_send![super(target), init] };
-    add(
-        &app_menu,
-        "About Nevernote",
-        sel!(orderFrontStandardAboutPanel:),
-        "",
-    );
+    let about = add(&app_menu, "About Nevernote", sel!(showAbout:), "");
     app_menu.addItem(&NSMenuItem::separatorItem(mtm));
     let settings = add(&app_menu, "Settings…", sel!(openSettings:), ",");
     // The event loop retains the target for the lifetime of the menu.
@@ -989,11 +1012,15 @@ fn install_menu(
     file.addItem(&NSMenuItem::separatorItem(mtm));
     let import = add(&file, "Import…", sel!(importMarkdown:), "i");
     let export = add(&file, "Export…", sel!(exportMarkdown:), "e");
+    file.addItem(&NSMenuItem::separatorItem(mtm));
+    let backup = add(&file, "Backup…", sel!(openBackup:), "");
     export.setKeyEquivalentModifierMask(Flags::Command | Flags::Shift);
     import.setKeyEquivalentModifierMask(Flags::Command | Flags::Shift);
     unsafe {
+        about.setTarget(Some(&target));
         settings.setTarget(Some(&target));
         import.setTarget(Some(&target));
+        backup.setTarget(Some(&target));
         export.setTarget(Some(&target));
     }
     app_menu.addItem(&NSMenuItem::separatorItem(mtm));
@@ -1047,6 +1074,16 @@ objc2::define_class!(
       use objc2::DefinedClass;
       let _=self.ivars().send_event(Message::ImportMarkdown);
     }
+    #[unsafe(method(openBackup:))]
+    fn open_backup(&self,_sender:&objc2::runtime::AnyObject){
+      use objc2::DefinedClass;
+      let _=self.ivars().send_event(Message::Backup);
+    }
+    #[unsafe(method(showAbout:))]
+    fn show_about(&self,_sender:&objc2::runtime::AnyObject){
+      use objc2::DefinedClass;
+      let _ = self.ivars().send_event(Message::About);
+    }
     #[unsafe(method(openSettings:))]
     fn open_settings(&self,_sender:&objc2::runtime::AnyObject){
       use objc2::DefinedClass;
@@ -1077,6 +1114,17 @@ fn local_preferences_round_trip() {
     let prefs = json!({"showDate":false,"editorSize":"20"});
     preferences(&json!({"op":"setPreferences","prefs":prefs}), &path).unwrap();
     assert_eq!(preferences(&read, &path).unwrap(), prefs);
+}
+
+fn build_time() -> Option<String> {
+    #[cfg(target_os = "macos")]
+    {
+        let exe = std::env::current_exe().ok()?;
+        let file = exe.parent()?.parent()?.join("Resources/BuildTime.txt");
+        std::fs::read_to_string(file).ok().map(|s| s.trim().to_owned())
+    }
+    #[cfg(not(target_os = "macos"))]
+    { None }
 }
 
 #[cfg(target_os = "macos")]

@@ -1,4 +1,3 @@
-import { setupBackup } from './backup.js';
 const $ = (id) => document.getElementById(id);
 const defaults = {
   theme: 'indigo',
@@ -12,7 +11,6 @@ const defaults = {
 };
 
 export function preferences(send, render, sync) {
-  const backup = setupBackup(send);
   const panel = $('preferences'),
     status = $('prefStatus');
   const sort = $('sortNotes'), listSort = $('listSort');
@@ -62,7 +60,6 @@ export function preferences(send, render, sync) {
       item.setAttribute('aria-selected', String(item === tab));
       $(item.getAttribute('aria-controls')).hidden = item !== tab;
     }
-    if (tab.id === 'backupTab') backup.refresh();
     $('prefContent').scrollTop = 0;
     tab.focus();
   }
@@ -79,7 +76,6 @@ export function preferences(send, render, sync) {
     if (document.body.inert || document.querySelector('dialog[open]')) return;
     $('blocks').hidden = true;
     panel.showModal();
-    if (!$('backupPanel').hidden) backup.refresh();
     if ($('s3Fields').getAttribute('aria-busy') !== 'true') send('s3Refresh');
     tabs.find(tab => tab.tabIndex === 0).focus();
   };
@@ -97,19 +93,17 @@ export function preferences(send, render, sync) {
       $('sizeLabel').textContent = size + ' px';
     }
   }
-  panel.onchange = e => { if (!e.target.closest('#securityPanel,#syncPanel,#backupPanel')) save(); };
+  panel.onchange = e => { if (!e.target.closest('#securityPanel,#syncPanel')) save(); };
   panel.addEventListener('close', () => {
     if ($('defaultImportTags').value !== importTags) save();
   });
   $('prefClose').onclick = () => panel.close();
   $('prefReset').onclick = () => {
-    if (!$('backupPanel').hidden) return send('backupReset');
     apply(defaults);
     save();
   };
   $('sync').onclick = sync;
   return {
-    backup,
     get defaultImportTags() { return importTags; },
     receive(op, data, error) {
       if (error) {

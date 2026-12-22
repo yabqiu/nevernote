@@ -57,7 +57,7 @@ The app uses Microsoft Edge WebView2 Runtime. If missing, install the Evergreen 
 from https://developer.microsoft.com/microsoft-edge/webview2/ first.
 
 Your notes and settings are stored in %USERPROFILE%\.nevernote, separately from the EXE.
-Back up your database before moving to another PC. Use Settings > Sync for S3 restore.
+Back up your database before moving to another PC. Use Settings > Sync for S3 or R2 restore.
 Ctrl+N creates a note, Ctrl+K searches, Ctrl+F finds text and Ctrl+, opens Settings.
 "@ | Set-Content "$stage/README.txt" -Encoding utf8
 Compress-Archive -Path "$stage/Nevernote.exe","$stage/README.txt" -DestinationPath "dist/$base.zip" -Force

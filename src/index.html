@@ -7,6 +7,7 @@
   />
   <title>Nevernote</title>
   <style>
+    .openingNote #noteDates, .openingNote #edit { visibility: hidden; }
     * {
       box-sizing: border-box;
     }
@@ -2239,8 +2240,13 @@
           <dt>Pending changes</dt><dd id="pendingSync">—</dd>
         </dl>
         <div id="s3Fields">
-          <p id="s3Hint">Enable encryption in Security to sync, or restore an existing S3 vault into an empty database.</p>
-          <label>S3 Path<input id="s3Path" placeholder="s3://my-bucket/notes" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+          <p id="s3Hint">Enable encryption in Security to sync, or restore an existing remote vault into an empty database.</p>
+          <label>Storage provider<select id="syncProvider">
+            <option value="aws">AWS S3</option>
+            <option value="r2">Cloudflare R2</option>
+          </select></label>
+          <label id="r2AccountRow" hidden>Account ID<input id="r2Account" placeholder="Cloudflare account ID" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+          <label><span id="syncPathLabel">S3 Path</span><input id="s3Path" placeholder="s3://my-bucket/notes" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
           <label>Authentication<select id="s3Auth">
             <option value="profile">AWS profile</option>
             <option value="keys">Access keys</option>
@@ -2331,7 +2337,7 @@
         <path d="M7 10V8a5 5 0 0 1 10 0v2M12 15v2"/>
       </svg>
       <h2 id="vaultTitle"></h2>
-      <p id="restoreHint" hidden>Enter the master password for the S3 vault. If this database is encrypted or contains notes, Nevernote will restore into a separate database. To update this database, use Sync now.</p>
+      <p id="restoreHint" hidden>Enter the master password for the remote vault. If this database is encrypted or contains notes, Nevernote will restore into a separate database. To update this database, use Sync now.</p>
       <label id="oldRow">Master password<input id="vaultOld" type="password"></label>
       <label id="keyRow" hidden>Recovery key<input id="vaultKey" type="password"></label>
       <button type="button" id="useRecovery">Use recovery key</button>
@@ -2386,6 +2392,12 @@
       <button id="cancel">Cancel</button><button class="primary" id="ok">Insert</button>
     </header>
   </dialog>
+  <script>
+    if (window.standaloneNote) {
+      document.documentElement.classList.add('openingNote');
+      document.getElementById('title').value = window.standaloneTitle || '';
+    }
+  </script>
   <script>
     /*bundle*/
   </script>

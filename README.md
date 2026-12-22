@@ -74,16 +74,32 @@ Choose **Use recovery key** at unlock to set a new password. Argon2id derives a 
 
 Older user databases remain in `~/.nevernote/workspaces/<id>/nevernote.db`. Use **File → Open Database** to open another file. Local non-secret sync settings live in `~/.nevernote/sync.json`.
 
-### Encrypted S3 sync
+### Encrypted sync with AWS S3 or Cloudflare R2
+
+Choose **Settings → Sync → Storage provider**. Nevernote remembers each provider’s settings separately and syncs with one destination at a time. Existing installations default to AWS S3.
+
+#### Cloudflare R2
+
+1. Create a private R2 bucket and an [R2 API token](https://developers.cloudflare.com/r2/api/s3/tokens/) with **Object Read & Write** limited to that bucket.
+2. Select **Cloudflare R2**. Enter the Cloudflare **Account ID**, an **R2 Path** such as `r2://team-notes/alex`, and the token’s **Access Key ID** and **Secret Access Key**. The app uses the default account endpoint and region `auto`. Jurisdiction-specific endpoints are not supported.
+3. Click **Test Connection**. To upload an existing library, enable local encryption and choose **Sync now**. To download an existing vault on another computer, choose **Restore from R2…** and enter the original master password or recovery key.
+4. Optionally enable **Auto sync**. Saved R2 keys are encrypted locally and scoped to the vault, account and bucket.
+
+Before switching providers, sync your latest changes. Use an empty destination for the first upload and run **Sync now**. The old remote copy stays in place. Each destination has its own conflict history. Switch all devices to the same destination to keep them in sync.
+
+#### AWS S3
 
 Nevernote connects directly to S3 with the AWS SDK for Rust. No AWS CLI installation is required for S3. Use a private bucket. Grant GetObject and PutObject under the chosen prefix and ListBucket for connection tests and missing-object detection. Enable bucket versioning for recovery. Keep independent backups.
 
 - On the first Mac, enable encryption. In **Settings → Sync** enter **S3 Path**, for example `s3://team-notes/nevernote/v1/alex`. Choose an authentication method. Nevernote detects the bucket region using HeadBucket before testing, syncing or restoring. **Sync now** uses that exact prefix. No user or database name is appended. A bucket without a folder targets its root. Use a dedicated prefix per vault. Older separate fields are combined into one path. Check it before syncing.
 - Choose **AWS profile** or **Access keys**. Named profiles use shared AWS credentials and config files. Profiles requiring an external credential process are unsupported. SSO requires an active session.
 - **Save encrypted keys** protects both AWS keys in a local AES-256-GCM file under `~/.nevernote/credentials/` with the unlocked vault secret. The file is scoped to the vault and bucket. Existing files retain their original region namespace. Complete keys are also saved when closing Settings or syncing an encrypted database. **Saved keys · Encrypted file** reuses them without displaying them. Re-enter AWS credentials once after upgrading from Keychain storage. Plaintext databases can test or restore using temporary credentials. Backups contain no AWS credentials.
+
+#### Connection tests, restore and automatic sync
+
 - **Test Connection** uses the current fields without syncing notes or saving credentials. It lists the prefix, conditionally writes a random 32-byte object, checks the downloaded bytes and attempts cleanup. Grant DeleteObject or DeleteObjectVersion on `.nevernote-test-*` in that folder for cleanup. A cleanup warning includes the leftover key. Permissions on individual sync objects can differ.
 - On another computer, start with an empty, unencrypted database and choose **Restore from S3** before enabling encryption. Use the same master password or recovery key. The restored local database is encrypted automatically. If the current database is already encrypted or contains notes, Restore from S3 asks for confirmation and opens a separate encrypted database after download. The previous file remains intact. Use File → Open Default Database to return to the default file or File → Open Database… for another file. Use Sync now for routine updates.
 - **Auto sync** is off by default. Select 1, 5, 10, 15, 30 or 60 minutes in **Settings → Sync**. First complete **Sync now** with the intended destination and authentication settings. Automatic sync runs once per interval while the database is unlocked and Nevernote is running. Changing the destination pauses automatic sync until a successful manual sync. A single timer serves all open windows. Progress counts changed notes, including the time spent transferring their attachments.
 - Each successful sync records per-note digests in the encrypted database. A one-sided change propagates even with clock skew. When both devices changed a note, the remote revision keeps the original ID and the local version becomes a separate **(Conflict copy)** note. Concurrent deletion and editing keep the original deleted and preserve the edited text in a copy. The first sync after upgrading also preserves both versions when no common baseline exists. Edits made during transfer are left for the next sync. A concurrent manifest update triggers one automatic retry.
-- Notes, attachments and the index are encrypted locally before transfer. S3 sees random object names, sizes, timing, a vault identifier and wrapped keys. Authenticated encryption detects modification but cannot prevent deletion or replay of older versions. Superseded objects remain in S3. Do not expire objects based on age alone.
+- Notes, attachments and the index are encrypted locally before transfer. The storage provider sees random object names, sizes, timing, a vault identifier and wrapped keys. Authenticated encryption detects modification but cannot prevent deletion or replay of older versions. Superseded objects remain in remote storage. Do not expire objects based on age alone.
 - Encrypted folder sync is available only for unencrypted local databases.

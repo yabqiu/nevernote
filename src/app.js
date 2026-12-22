@@ -90,10 +90,11 @@ function selectRow(key, button) {
   getSelection().removeAllRanges();
   range = null;
   if (key !== id) select(key, false);
-  for (const row of $('list').children) {
-    const selected = row.dataset.key === key;
-    row.classList.toggle(row.matches('.result') ? 'selected' : 'active', selected);
+  const row = visibleRows.get(key);
+  for (const active of $('list').querySelectorAll(':scope > .active, :scope > .selected')) {
+    if (active !== row) active.classList.remove('active', 'selected');
   }
+  row.classList.add(row.matches('.result') ? 'selected' : 'active');
 }
 function listTimestamp(note) {
   return note.modifiedAt === null || !Number.isFinite(note.time) ? note.createdAt : note.time;
@@ -542,6 +543,13 @@ window.receive = ({ error, data, op, request, security, busy }) => {
     status.textContent = error;
     return;
   }
+  if (op === 'noteIndex') {
+    // Never replace the open note or newer cross-window updates with summaries.
+    for (const [key, summary] of Object.entries(data)) {
+      if (!Object.hasOwn(notes, key)) notes[key] = { ...summary, summaryOnly: true };
+    }
+    return;
+  }
   if (data) {
     if (standalone && (!data[standalone] || data[standalone].deleted)) {
       status.textContent = 'Note unavailable';
@@ -554,6 +562,10 @@ window.receive = ({ error, data, op, request, security, busy }) => {
     else if (notes[id] && !notes[id].deleted) select(id);
     else if (live().length) select(live()[0]);
     else add();
+    if (standalone && op === 'load') {
+      document.documentElement.classList.remove('openingNote');
+      send('noteIndex');
+    }
     status.textContent = status.textContent === 'Syncing…' ? 'Merged with folder' : 'Local workspace';
   } else status.textContent = 'Saved locally';
 };

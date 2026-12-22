@@ -5,7 +5,7 @@ const { chromium } = require('playwright'),
   const b = await chromium.launch({ channel: 'chrome' });
   try {
     const p = await b.newPage();
-    await p.evaluate(() => { window.appVersion = '0.0.6'; window.buildTime = '2026-12-21 12:00:00 CST'; });
+    await p.evaluate(() => { window.appVersion = '0.5.7'; window.buildTime = '2026-12-21 12:00:00 CST'; });
     p.setDefaultTimeout(3000);
     p.on('pageerror', console.error);
     await p.evaluate(
@@ -922,7 +922,7 @@ const { chromium } = require('playwright'),
     await p.click('#prefClose');
     await p.evaluate(()=>window.openAbout());
     assert.equal(await p.textContent('#updatesTitle'),'Nevernote');
-    assert.equal(await p.textContent('#aboutVersion'),'0.0.6');
+    assert.equal(await p.textContent('#aboutVersion'),'0.5.7');
     assert.match(await p.textContent('#aboutBuild'),/Built 2026-12-21/);
     assert(await p.isHidden('#downloadUpdate'));
     assert.equal(await p.textContent('#updateStatus'),'');
@@ -930,9 +930,9 @@ const { chromium } = require('playwright'),
     assert(await p.isHidden('#preferences'));
     assert(await p.isVisible('#updatesDialog'));
     assert.equal(await p.evaluate(()=>window.last.op),'checkUpdate');
-    await p.evaluate(()=>receive({op:'updateResult',data:{newer:true,tag:'0.0.10',latest:'0.0.10',digest:'abc'}}));
+    await p.evaluate(()=>receive({op:'updateResult',data:{newer:true,tag:'0.5.8',latest:'0.5.8',digest:'abc'}}));
     await p.click('#downloadUpdate');
-    assert.equal(await p.evaluate(()=>window.last.tag),'0.0.10');
+    assert.equal(await p.evaluate(()=>window.last.tag),'0.5.8');
     await p.evaluate(()=>receive({op:'updateResult',data:{cancelled:true}}));
     assert(await p.isEnabled('#downloadUpdate'));
     await p.click('#downloadUpdate');
@@ -941,7 +941,7 @@ const { chromium } = require('playwright'),
     assert.match(await p.textContent('#updateStatus'),/Verified Nevernote-test.zip in .Downloads/);
     assert(await p.isHidden('#downloadUpdate'));
     await p.click('#checkUpdate');
-    await p.evaluate(()=>receive({op:'updateResult',data:{latest:'0.0.6',newer:false}}));
+    await p.evaluate(()=>receive({op:'updateResult',data:{latest:'0.5.7',newer:false}}));
     assert(await p.isHidden('#downloadUpdate'));
     assert.match(await p.textContent('#updateStatus'),/up to date/);
     await p.click('#closeUpdates');
@@ -1009,6 +1009,21 @@ const { chromium } = require('playwright'),
     await p.click('#vaultCancel');
     assert.equal(await p.locator('#s3Bucket,#s3Folder,#s3Browse,#s3Root,#s3Up,#workspaceList,#newWorkspace').count(),0);
     await p.fill('#s3Path','s3://test-bucket/work/');
+    await p.selectOption('#syncProvider','r2');
+    assert(await p.isVisible('#r2Account'));
+    assert.equal(await p.inputValue('#s3Auth'),'keys');
+    assert(await p.isHidden('#s3Profile'));
+    assert.equal(await p.innerText('#restoreVault'),'Restore from R2…');
+    await p.fill('#r2Account','0123456789abcdef0123456789abcdef');
+    await p.fill('#s3Path','r2://test-bucket/work/');
+    await p.fill('#s3Access','R2TEST');
+    await p.fill('#s3Secret','r2Secret');
+    await p.click('#s3Test');
+    assert.deepEqual(await p.evaluate(()=>[last.op,last.provider,last.accountId,last.s3Path]),['s3Test','r2','0123456789abcdef0123456789abcdef','r2://test-bucket/work/']);
+    await p.selectOption('#syncProvider','aws');
+    assert.equal(await p.inputValue('#s3Path'),'s3://test-bucket/work/');
+    assert.equal(await p.inputValue('#s3Secret'),'');
+    assert(await p.isHidden('#r2Account'));
     await p.selectOption('#s3Auth','keys');
     assert(await p.isHidden('#s3Profile'));
     await p.fill('#s3Access','TESTONLY');
@@ -1505,18 +1520,36 @@ const { chromium } = require('playwright'),
     child.setDefaultTimeout(4000);
     await child.evaluate(data => {
       window.standaloneNote = 'a';
+      window.standaloneTitle = 'First';
       window.ipc = { postMessage(raw) {
         const msg = JSON.parse(raw);
-        if (msg.op === 'load') queueMicrotask(() => receive({op:'load',data}));
+        if (msg.op === 'load') queueMicrotask(() => receive({op:'load',data:{a:data.a}}));
+        if (msg.op === 'noteIndex') queueMicrotask(() => receive({op:'noteIndex',data:{b:{title:'Second',tags:'Test',time:2}}}));
+        const reply = result => queueMicrotask(() => receive({op:'exportResult',data:result}));
+        if (msg.op === 'exportFolder') reply({folder:'/test/notes'});
+        if (msg.op === 'exportBegin') reply({files:msg.titles.map(title => title+'.md')});
+        if (msg.op === 'exportSource') reply({source:data[msg.id]});
+        if (msg.op === 'exportNote') {
+          if (msg.file === 'Second.md') window.secondExport = msg;
+          reply({done:msg.last,path:'test'});
+        }
         if (msg.op === 'save') window.changes = msg.notes;
       }};
     }, data);
     const childHtml = fs.readFileSync('src/index.html','utf8');
     // Check the initial layout before the editor bundle can hide the sidebar.
     await child.setContent(childHtml);
+    assert.equal(await child.inputValue('#title'), 'First');
+    assert(await child.isHidden('#edit'));
     assert(await child.isHidden('#sidebar'));
     await child.setContent(childHtml.replace('/*bundle*/', () => fs.readFileSync('src/bundle.js','utf8')));
     assert.equal(await child.inputValue('#title'), 'First');
+    await child.evaluate(() => window.openMarkdownExport());
+    await child.selectOption('#exportScope', 'all');
+    await child.click('#chooseExportFolder');
+    await child.click('#startExport');
+    assert(await child.evaluate(() => JSON.stringify(window.secondExport)?.includes('Beta')));
+    await child.keyboard.press('Escape');
     await child.keyboard.press('Meta+Backslash');
     assert(await child.isHidden('#sidebar'));
     assert(await child.isHidden('#sidebarToggle'));

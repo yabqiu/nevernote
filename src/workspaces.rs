@@ -14,7 +14,7 @@ pub struct Catalog {
 }
 fn fields(v: &Value) -> Value {
     let mut settings = json!({});
-    for k in ["auth", "region", "profile", "s3Path", "interval"] {
+    for k in ["provider", "accountId", "auth", "region", "profile", "s3Path", "interval"] {
         if let Some(value) = v[k].as_str() {
             settings[k] = json!(value)
         }
@@ -106,6 +106,9 @@ impl Catalog {
         let current = self.id(path);
         let entry = &self.data["entries"][&current];
         let saved = &entry["settings"];
+        let previous = if saved["s3Path"].is_string() && (saved["provider"] == "r2") != (previous["provider"] == "r2") {
+            &Value::Null
+        } else { previous };
         let mut cfg = fields(previous);
         if let Some(out) = cfg.as_object_mut() {
             out.extend(fields(saved).as_object().unwrap().clone());
@@ -138,18 +141,30 @@ impl Catalog {
                             .trim_matches('/'),
                     );
                 }
-                cfg["s3Path"] = json!(format!("s3://{bucket}/{}", parts.join("/")));
+                let scheme = if cfg["provider"] == "r2" { "r2" } else { "s3" };
+                cfg["s3Path"] = json!(format!("{scheme}://{bucket}/{}", parts.join("/")));
             }
         }
         let reenter = matches!(cfg["auth"].as_str(), Some("local" | "saved"));
         if reenter {
             cfg["auth"] = json!("keys")
         }
-        json!({"config":cfg,"reenter":reenter})
+        json!({"config":cfg,"reenter":reenter,"providers":{
+            "aws":fields(&entry["providers"]["aws"]),
+            "r2":fields(&entry["providers"]["r2"])
+        }})
     }
     pub fn draft(&mut self, path: &Path, msg: &Value) -> Result<()> {
         let mut next = self.data.clone();
-        next["entries"][self.id(path)]["settings"] = fields(msg);
+        let entry = &mut next["entries"][self.id(path)];
+        let provider = if msg["provider"] == "r2" { "r2" } else { "aws" };
+        let old = &entry["settings"];
+        let old_key = if old["provider"] == "r2" { "r2" } else { "aws" };
+        if old_key != provider && old["s3Path"].is_string() {
+            entry["providers"][old_key] = fields(old);
+        }
+        entry["settings"] = fields(msg);
+        entry["providers"][provider] = fields(msg);
         self.commit(next)
     }
 }
@@ -171,6 +186,11 @@ fn migrate_sync_path() -> Result<()> {
     let saved = Catalog::read(&path)?.state(&path, &previous);
     assert_eq!(saved["config"]["s3Path"], "s3://example/other");
     assert_eq!(saved["config"]["auth"], "vault");
+    catalog.draft(&path, &json!({"provider":"r2","accountId":"abc","s3Path":"r2://example/other","auth":"keys","secretKey":"PRIVATE"}))?;
+    let state = Catalog::read(&path)?.state(&path, &previous);
+    assert_eq!(state["config"]["provider"],"r2");
+    assert_eq!(state["providers"]["aws"]["s3Path"],"s3://example/other");
+    assert_eq!(state["providers"]["r2"]["accountId"],"abc");
     assert!(!fs::read_to_string(temp.path().join("sync.json"))?.contains("PRIVATE"));
     Ok(())
 }

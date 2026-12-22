@@ -20,6 +20,7 @@ const INDEX: &str = "manifest.json";
 const PREFIX: &str = "nevernote/v1/";
 #[derive(Default)]
 pub struct Snapshot {
+    pub known_target: bool,
     pub base: BTreeMap<String, String>,
     pub notes: BTreeMap<String, Value>,
     pub files: BTreeMap<String, Vec<u8>>,
@@ -53,14 +54,23 @@ pub fn config(v: &Value) -> Result<Value> {
     if !matches!(auth, "profile" | "keys" | "vault") {
         return Err("Select an authentication method.".into());
     }
+    let r2 = match v["provider"].as_str() {
+        None | Some("aws") => false,
+        Some("r2") => true,
+        _ => return Err("Unknown storage provider".into()),
+    };
+    if r2 && auth == "profile" {
+        return Err("Cloudflare R2 requires access keys.".into());
+    }
+    let scheme = if r2 { "r2://" } else { "s3://" };
     let path = v["s3Path"]
         .as_str()
         .unwrap_or("")
         .trim()
-        .strip_prefix("s3://")
-        .ok_or("Enter an S3 path like s3://my-bucket/notes")?;
+        .strip_prefix(scheme)
+        .ok_or_else(|| format!("Enter a path like {scheme}my-bucket/notes"))?;
     let (bucket, folder) = path.split_once('/').unwrap_or((path, ""));
-    if bucket.trim() != bucket
+    if (r2 && bucket.contains('.')) || bucket.trim() != bucket
         || bucket.ends_with('-')
         || bucket.starts_with('.')
         || bucket.ends_with('.')
@@ -68,7 +78,7 @@ pub fn config(v: &Value) -> Result<Value> {
         || folder.starts_with('/')
         || folder.contains("//")
     {
-        return Err("Invalid S3 path. Use s3://my-bucket/notes".into());
+        return Err("Invalid bucket or folder path.".into());
     }
     let folder = folder.trim_end_matches('/');
     if folder.len() > 940
@@ -79,7 +89,7 @@ pub fn config(v: &Value) -> Result<Value> {
                 .split('/')
                 .any(|s| s.is_empty() || s == "." || s == ".." || s.trim() != s))
     {
-        return Err("Invalid S3 folder. Use a path like work/notes.".into());
+        return Err("Invalid folder. Use a path like work/notes.".into());
     }
     let prefix = if folder.is_empty() {
         String::new()
@@ -115,6 +125,15 @@ pub fn config(v: &Value) -> Result<Value> {
         }
         out[field] = json!(s);
     }
+    if r2 {
+        let account = v["accountId"].as_str().unwrap_or("").trim();
+        if account.len() != 32 || !account.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err("Enter a 32-digit hexadecimal Cloudflare account ID.".into());
+        }
+        out["provider"] = json!("r2");
+        out["accountId"] = json!(account.to_ascii_lowercase());
+        return Ok(out);
+    }
     // Retain the legacy key-file namespace only. Never use it for routing.
     if let Some(region) = v["region"].as_str() {
         out["region"] = json!(region);
@@ -137,7 +156,7 @@ impl Keys {
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b"/+=".contains(&b))
         {
-            return Err("Enter a valid AWS access key ID and secret access key.".into());
+            return Err("Enter a valid access key ID and secret access key.".into());
         }
         Ok(Self {
             id: Zeroizing::new(id.to_owned()),
@@ -146,6 +165,10 @@ impl Keys {
     }
 }
 fn credential_id(cfg: &Value, vault_id: &str) -> Result<String> {
+    if cfg["provider"] == "r2" {
+        return Ok(digest(&serde_json::to_vec(&("nn:credentials:r2:v1", vault_id,
+            &cfg["accountId"], &cfg["bucket"]))?));
+    }
     Ok(digest(
         serde_json::to_string(&(
             "nn:credentials:v2",
@@ -189,9 +212,12 @@ fn read_file(path: &std::path::Path, key: &Aes256Gcm, id: &str) -> Result<Keys> 
         secret: Zeroizing::new(secret.to_owned()),
     })
 }
-fn same_location(old: &Value, new: &Value) -> bool {
-    old["bucket"] == new["bucket"]
-        && old["folder"].as_str().unwrap_or(PREFIX) == new["folder"].as_str().unwrap_or(PREFIX)
+pub fn target_id(cfg: &Value) -> String {
+    digest(json!([cfg["provider"],cfg["accountId"],cfg["bucket"],
+        cfg["folder"].as_str().unwrap_or(PREFIX)]).to_string().as_bytes())
+}
+pub fn same_location(old: &Value, new: &Value) -> bool {
+    target_id(old) == target_id(new)
 }
 impl Aws {
     fn new(config: Value, msg: &Value, known_bucket: bool, vault: Option<&Vault>) -> Result<Self> {
@@ -220,6 +246,15 @@ impl Aws {
                         .operation_timeout(Duration::from_secs(180))
                         .build(),
                 );
+            let builder = if config["provider"] == "r2" {
+                let account = config["accountId"].as_str().ok_or("Missing Cloudflare account ID")?;
+                builder.region(Region::new("auto"))
+                    .endpoint_url(format!("https://{account}.r2.cloudflarestorage.com"))
+                    .force_path_style(true)
+                    .request_checksum_calculation(aws_sdk_s3::config::RequestChecksumCalculation::WhenRequired)
+            } else {
+                builder
+            };
             let builder = if let Some(keys) = keys {
                 builder.credentials_provider(Credentials::new(
                     keys.id.as_str(),
@@ -251,6 +286,9 @@ impl Aws {
         })
     }
     fn discover_region(mut self) -> Result<Self> {
+        if self.config["provider"] == "r2" {
+            return Ok(self);
+        }
         // S3 also returns this header on redirects and access-denied responses.
         let response = self
             .runtime
@@ -306,9 +344,9 @@ impl Aws {
                     Some("AccessDenied") => "Check PutObject permission.",
                     Some("NoSuchBucket") => "Bucket not found.",
                     Some("InvalidAccessKeyId" | "SignatureDoesNotMatch" | "ExpiredToken") => {
-                        "Check AWS credentials."
+                        "Check access keys."
                     }
-                    _ => "Check AWS credentials, bucket, network and PutObject permission.",
+                    _ => "Check access keys, bucket, network and PutObject permission.",
                 };
                 return Ok(json!({"listed":listed,"written":false,"hint":hint}));
             }
@@ -317,21 +355,32 @@ impl Aws {
             .download(&object)
             .await
             .is_ok_and(|data| data.is_some_and(|(body, _)| body == bytes));
-        // Cleanup must also run after a failed read. Restrict deletion to our own write.
-        let cleaned = if let Some(tag) = receipt.e_tag() {
-            self.client
-                .delete_object()
-                .bucket(self.bucket())
-                .key(&object)
-                .if_match(tag)
-                .set_version_id(receipt.version_id().map(str::to_owned))
-                .send()
-                .await
-                .is_ok()
+        let delete = self.client.delete_object().bucket(self.bucket()).key(&object);
+        let cleanup = if self.config["provider"] == "r2" {
+            // R2 has no documented conditional DeleteObject. Only delete the
+            // random probe key after verifying its bytes, never a sync object.
+            if read {
+                Some(delete)
+            } else {
+                None
+            }
         } else {
-            false
+            receipt.e_tag().map(|tag| {
+                delete.if_match(tag).set_version_id(receipt.version_id().map(str::to_owned))
+            })
         };
-        Ok(json!({"listed":listed,"written":true,"read":read,"cleaned":cleaned,"object":object}))
+        let error = match cleanup {
+            Some(request) => request.send().await.err().map(|e| {
+                let code = e.as_service_error().and_then(|err| err.code());
+                match (code, e.raw_response()) {
+                    (Some(code), _) => code.to_owned(),
+                    (_, Some(response)) => format!("HTTP {}", response.status().as_u16()),
+                    _ => "No response".to_owned(),
+                }
+            }),
+            None => Some("Skipped because object ownership could not be verified".to_owned()),
+        };
+        Ok(json!({"listed":listed,"written":true,"read":read,"cleaned":error.is_none(),"cleanupError":error,"object":object}))
     }
     async fn download(&self, key: &str) -> Result<Option<(Vec<u8>, String)>> {
         let response = match self
@@ -348,7 +397,7 @@ impl Aws {
             }
             Err(_) => {
                 return Err(
-                    "S3 read failed. Check AWS login and GetObject/ListBucket permissions.".into(),
+                    "Object read failed. Check credentials and GetObject/ListBucket permissions.".into(),
                 );
             }
         };
@@ -451,18 +500,22 @@ pub fn record_digest(note: &Value) -> Result<String> {
 type Progress<'a> = dyn Fn(&str, usize, usize, Deletions) + 'a;
 pub fn run(
     config: Value,
-    mut local: Snapshot,
+    local: Snapshot,
     v: Option<Vault>,
     credentials: &Value,
     progress: &Progress<'_>,
 ) -> Result<Outcome> {
-    let known_bucket = v
-        .as_ref()
-        .is_some_and(|v| same_location(&v.ring["s3"], &config));
-    if !known_bucket {
-        local.base.clear()
-    }
-    progress("Detecting S3 region", 0, 0, Deletions::default());
+    let known_bucket = local.known_target;
+    let r2 = config["provider"] == "r2";
+    let report = |stage: &str, done, total, deletions| {
+        if r2 {
+            progress(&stage.replace("S3", "R2"), done, total, deletions)
+        } else {
+            progress(stage, done, total, deletions)
+        }
+    };
+    let progress: &Progress<'_> = &report;
+    progress(if r2 { "Connecting to R2" } else { "Detecting S3 region" }, 0, 0, Deletions::default());
     let s = Aws::new(config, credentials, known_bucket, v.as_ref())?.discover_region()?;
     // Saved AWS credentials may belong to the open vault, but restore must
     // always unlock the remote vault independently, with no local notes.
@@ -771,6 +824,36 @@ mod tests {
         Ok(aws)
     }
     #[test]
+    fn r2_routing() -> Result<()> {
+        let mut msg = json!({"provider":"r2","accountId":"0123456789abcdef0123456789abcdef",
+            "s3Path":"r2://sample-bucket/work","auth":"keys","accessKey":"TESTONLY","secretKey":"testSecret"});
+        let cfg = config(&msg)?;
+        let aws_cfg = json!({"bucket":"sample-bucket","folder":"work/"});
+        assert!(!same_location(&cfg, &aws_cfg));
+        assert_ne!(credential_id(&cfg,"vault")?, credential_id(&aws_cfg,"vault")?);
+        let mut r2 = Aws::new(cfg.clone(), &msg, false, None)?.discover_region()?;
+        let mock = aws_smithy_http_client::test_util::infallible_client_fn(|req| {
+            assert_eq!(req.uri().host(), Some("0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com"));
+            assert_eq!(req.uri().path(), "/sample-bucket/work/manifest.json");
+            assert!(req.headers()["authorization"].to_str().unwrap().contains("/auto/s3/aws4_request"));
+            assert_eq!(req.headers()["if-match"], "previous");
+            http::Response::builder().status(200).body(String::new()).unwrap()
+        });
+        r2.client = Client::from_conf(r2.client.config().to_builder().http_client(mock).build());
+        r2.put(INDEX, b"encrypted", Some("previous"))?;
+        msg["accountId"] = json!("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+        let other = config(&msg)?;
+        assert!(!same_location(&cfg, &other));
+        assert_ne!(credential_id(&cfg,"vault")?, credential_id(&other,"vault")?);
+        for (field, value) in [("accountId","bad.host"),("auth","profile"),("s3Path","s3://sample-bucket/work")] {
+            let mut bad = msg.clone();
+            bad[field] = json!(value);
+            assert!(config(&bad).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
     fn bucket_region_discovery() -> Result<()> {
         for status in [200, 301, 403, 404] {
             let aws = mock_aws(aws_smithy_http_client::test_util::infallible_client_fn(
@@ -798,11 +881,11 @@ mod tests {
             Arc, Mutex,
             atomic::{AtomicBool, Ordering},
         };
-        for failure in ["none", "list", "PUT", "GET", "corrupt", "DELETE"] {
+        for (r2, failure) in [false, true].into_iter().flat_map(|r2| ["none", "list", "PUT", "GET", "corrupt", "DELETE"].map(|f| (r2, f))) {
             let deleted = Arc::new(AtomicBool::new(false));
             let cleanup = deleted.clone();
             let object = Mutex::new((String::new(), Vec::new()));
-            let aws = mock_aws(aws_smithy_http_client::test_util::infallible_client_fn(
+            let mut aws = mock_aws(aws_smithy_http_client::test_util::infallible_client_fn(
                 move |req| {
                     assert!(
                         req.headers()["authorization"]
@@ -844,8 +927,9 @@ mod tests {
                         }
                         "DELETE" => {
                             assert_eq!(path, state.0);
-                            assert_eq!(req.headers()["if-match"], "tag");
-                            assert!(req.uri().query().unwrap().contains("versionId=123"));
+                            assert_eq!(req.headers().contains_key("if-match"), !r2);
+                            assert_eq!(req.uri().query().unwrap_or("").contains("versionId=123"), !r2);
+                            if !r2 { assert_eq!(req.headers()["if-match"], "tag"); }
                             cleanup.store(true, Ordering::SeqCst);
                         }
                         _ => panic!("unexpected S3 operation"),
@@ -863,13 +947,16 @@ mod tests {
                         .unwrap()
                 },
             ))?;
+            if r2 { aws.config["provider"] = json!("r2"); }
             let result = aws.runtime.block_on(aws.probe())?;
+            let skip = r2 && matches!(failure, "GET" | "corrupt");
+            if failure == "DELETE" { assert_eq!(result["cleanupError"], "AccessDenied"); }
             assert_eq!(result["listed"], failure != "list");
             assert_eq!(result["written"], failure != "PUT");
-            assert_eq!(deleted.load(Ordering::SeqCst), failure != "PUT");
+            assert_eq!(deleted.load(Ordering::SeqCst), !skip && failure != "PUT");
             if failure != "PUT" {
                 assert_eq!(result["read"], !matches!(failure, "GET" | "corrupt"));
-                assert_eq!(result["cleaned"], failure != "DELETE");
+                assert_eq!(result["cleaned"], !skip && failure != "DELETE");
             }
         }
         Ok(())
@@ -966,6 +1053,29 @@ mod tests {
             self.0.put(name, bytes, previous)
         }
     }
+    #[test]
+    fn switch_providers() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("switch.db");
+        let mut db = crate::storage::Store::default();
+        let aws = json!({"bucket":"shared","folder":"work/"});
+        let r2 = json!({"provider":"r2","accountId":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","bucket":"shared","folder":"work/"});
+        let a = Bucket::default();
+        let b = Bucket::default();
+        let save = |time| json!({"op":"save","notes":{"n":{"time":time,"title":"Hello"}}});
+        db.handle(&save(1), &path)?;
+        db.encrypt(&path, Vault::create("temporary password", &vault::recovery())?)?;
+        for (target, bucket, time, known) in [(&aws,&a,1,false), (&r2,&b,2,false), (&aws,&a,3,true), (&r2,&b,4,true)] {
+            db.handle(&save(time), &path)?;
+            let snap = db.snapshot_for(target)?;
+            assert_eq!(snap.known_target, known);
+            let result = sync(bucket, snap, db.1.clone(), &Value::Null)?;
+            assert_eq!((result.uploaded,result.conflicts),(1,0));
+            db.finish_sync(&path, target.clone(), result)?;
+        }
+        Ok(())
+    }
+
     #[test]
     fn concurrent_edits_and_progress() -> Result<()> {
         use crate::storage::Store;
@@ -1158,6 +1268,7 @@ mod tests {
             }
         }
         let empty = || Snapshot {
+            known_target: false,
             base: BTreeMap::new(),
             notes: BTreeMap::new(),
             files: BTreeMap::new(),

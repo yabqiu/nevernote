@@ -6,20 +6,27 @@ export function securityUI(send) {
   let mode,
     encrypted = false,
     recovery = false;
-  let lastSync, nextAt, pending, syncPhase = '';
+  let lastSync, nextAt, pending, lastDestination, syncPhase = '';
   $('syncState').onclick = () => { window.openSettings(); $('syncTab').click(); };
   function renderStatus() {
     const button = $('syncState');
-    const state = syncPhase || (!encrypted ? 'local' : pending ? 'pending' : lastSync ? 'ok' : 'ready');
+    const changed = lastDestination?.bucket && (
+      (lastDestination.provider || 'aws') !== activeProvider ||
+      (activeProvider === 'r2' && lastDestination.accountId !== $('r2Account').value.trim().toLowerCase()) ||
+      $('s3Path').value.trim().replace(/\/+$/, '') !==
+        ((activeProvider === 'r2' ? 'r2://' : 's3://') + lastDestination.bucket + '/' +
+          (lastDestination.folder ?? 'nevernote/v1/')).replace(/\/+$/, '')
+    );
+    const state = syncPhase || (!encrypted ? 'local' : changed ? 'ready' : pending ? 'pending' : lastSync ? 'ok' : 'ready');
     const label = {local:'Local only', ready:'Not synced', pending:pending + ' pending',
       busy:'Syncing…', error:'Sync failed', ok:'Synced'}[state];
     button.dataset.state = state;
     button.querySelector('span').textContent = label;
     $('syncDescription').textContent = state === 'busy' ? $('syncLabel').textContent : label;
     const format = ms => new Date(ms).toLocaleString('en-US');
-    $('lastSync').textContent = lastSync ? format(lastSync) : 'Never';
+    $('lastSync').textContent = changed ? '—' : lastSync ? format(lastSync) : 'Never';
     $('nextSync').textContent = nextAt ? format(nextAt) : 'Off';
-    $('pendingSync').textContent = encrypted ? pending ?? '—' : '—';
+    $('pendingSync').textContent = encrypted && !changed ? pending ?? '—' : '—';
   }
   const actions = {
     vaultEnable: ['Encrypt this database', 'Encrypt'],
@@ -70,31 +77,55 @@ export function securityUI(send) {
   $('changeVault').onclick = () => open('vaultPassword');
   const fields = $('s3Fields'),
     authMode = $('s3Auth');
+  const provider = $('syncProvider');
+  let profiles = {}, activeProvider = 'aws';
   let legacyKeyRegion;
   let dirty = false;
   function settings() {
     return {
       s3Path: $('s3Path').value.trim(),
-      region: legacyKeyRegion,
-      profile: $('s3Profile').value,
+      provider: activeProvider,
+      ...(activeProvider === 'r2'
+        ? {accountId: $('r2Account').value.trim()}
+        : {region: legacyKeyRegion, profile: $('s3Profile').value}),
       auth: authMode.value,
       interval: $('syncInterval').value,
     };
   }
   function draft() {
     if (!dirty) return;
-    send('s3Draft', settings());
+    profiles[activeProvider] = settings();
+    renderStatus();
+    send('s3Draft', profiles[activeProvider]);
     dirty = false;
   }
   function restoreFields(cfg) {
+    wipeKeys();
+    const r2 = cfg.provider === 'r2';
+    provider.value = activeProvider = r2 ? 'r2' : 'aws';
+    $('r2AccountRow').hidden = !r2;
+    $('r2Account').value = cfg.accountId || '';
+    $('syncPathLabel').textContent = r2 ? 'R2 Path' : 'S3 Path';
+    $('s3Path').placeholder = r2 ? 'r2://my-bucket/notes' : 's3://my-bucket/notes';
+    $('restoreVault').textContent = r2 ? 'Restore from R2…' : 'Restore from S3…';
+    const profile = authMode.querySelector('[value="profile"]');
+    profile.hidden = profile.disabled = r2;
     $('s3Path').value = cfg.s3Path || '';
     legacyKeyRegion = cfg.region;
     $('s3Profile').value = cfg.profile ?? 'default';
-    authMode.value = cfg.auth || 'profile';
+    authMode.value = r2 && cfg.auth !== 'vault' ? 'keys' : cfg.auth || 'profile';
     $('syncInterval').value = cfg.interval || '0';
+    renderStatus();
     showAuth();
     dirty = false;
   }
+  provider.onchange = () => {
+    const next = provider.value;
+    profiles[activeProvider] = settings();
+    restoreFields({ ...profiles[next], provider: next });
+    dirty = true;
+    draft();
+  };
   function wipeKeys() {
     $('s3Access').value = $('s3Secret').value = '';
   }
@@ -181,8 +212,8 @@ export function securityUI(send) {
     wipeKeys();
   });
   fields.addEventListener('change', draft);
-  fields.oninput = () => {
-    dirty = true;
+  fields.oninput = (event) => {
+    if (event.target !== provider) dirty = true;
     $('s3Result').textContent = '';
   };
   function s3Busy(value) {
@@ -245,7 +276,7 @@ export function securityUI(send) {
     }
     busy(true);
     err.textContent =
-      mode === 's3Restore' ? 'Restoring from S3… This can take several minutes.' : 'Working…';
+      mode === 's3Restore' ? 'Restoring encrypted notes… This can take several minutes.' : 'Working…';
     if (mode === 's3Restore') sync(mode, auth);
     else send(mode, auth);
   };
@@ -275,9 +306,10 @@ export function securityUI(send) {
     if (['s3State', 's3Draft'].includes(op)) {
       if (error) $('s3Result').textContent = error;
       else if (op === 's3State') {
+        profiles = data.providers || {};
         restoreFields(data.config);
         if (data.reenter)
-          $('s3Result').textContent = 'Enter your AWS keys again to save them with this database.';
+          $('s3Result').textContent = 'Enter your access keys again to save them with this database.';
       }
       return;
     }
@@ -301,7 +333,7 @@ export function securityUI(send) {
           messages.push(
             data.cleaned
               ? 'Test object removed.'
-              : 'Cleanup failed. Check delete permissions for ' + data.object,
+              : 'Test object not removed (' + (data.cleanupError || 'unknown error') + '). ' + data.object,
           );
         }
         result.textContent = messages.join(' ');
@@ -316,6 +348,7 @@ export function securityUI(send) {
     }
     if (status) {
       encrypted = status.encrypted;
+      lastDestination = status.config;
       renderStatus();
       showAuth();
       $('plainDb').hidden = $('legacySync').hidden = encrypted;
@@ -324,8 +357,9 @@ export function securityUI(send) {
       $('restoreVault').classList.toggle('primary', !encrypted);
       if (encrypted)
         $('s3Hint').textContent =
-          'End-to-end encrypted S3 sync. Use a separate folder for each vault. Conflicting edits are saved as separate notes.';
-      if (op === 's3Done' && !error && status.config?.auth === 'vault') {
+          'End-to-end encrypted sync. Use a separate folder for each vault. Conflicting edits are saved as separate notes.';
+      if (op === 's3Done' && !error && status.config?.auth === 'vault' &&
+          (status.config.provider || 'aws') === activeProvider) {
         authMode.value = 'vault';
         showAuth();
       }
@@ -359,6 +393,6 @@ export function securityUI(send) {
       $('securityResult').textContent = 'Encrypted backup saved to ' + data.backup;
     if (op === 'vaultPassword')
       $('securityResult').textContent =
-        'Password changed. Sync to update S3. Earlier backups still use their original passwords.';
+        'Password changed. Sync to update remote storage. Earlier backups still use their original passwords.';
   };
 }

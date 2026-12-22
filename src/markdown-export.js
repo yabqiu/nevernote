@@ -216,10 +216,14 @@ export function setupExport(send, state) {
     if (data?.files) batch.names = new Map(batch.list.map((key,i) => [key,data.files[i]]));
     const { names, list, index, notes } = batch;
     const key = list[index];
+    if (notes[key].summaryOnly && !data?.source) {
+      send('exportSource', { id: key });
+      return;
+    }
     try {
       report.textContent = 'Exporting ' + ++batch.index + ' / ' + list.length;
       send('exportNote', {
-        ...exportNote(notes[key], names.get(key), names),
+        ...exportNote(data?.source ?? notes[key], names.get(key), names),
         last: batch.index === list.length,
       });
     } catch (e) {

@@ -132,10 +132,33 @@ fn put(db: &Connection, id: &str, n: &Value) -> Result<()> {
     Ok(())
 }
 fn load(db: &Connection) -> Result<Value> {
+    load_notes(db, None)
+}
+
+fn note_index(db: &Connection) -> Result<Value> {
     let mut out = json!({});
-    let mut stmt = db.prepare("SELECT id,payload FROM notes")?;
-    let mut files=db.prepare("SELECT position,bytes FROM note_files JOIN attachments USING(hash) WHERE note=? ORDER BY position DESC")?;
+    let mut stmt = db.prepare(
+        "SELECT id, json_object('title', json_extract(payload,'$.title'),
+            'tags', json_extract(payload,'$.tags'), 'time', modified)
+         FROM notes WHERE NOT coalesce(json_extract(payload,'$.deleted'),0)",
+    )?;
     let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        let id: String = row.get(0)?;
+        out[id] = serde_json::from_str(&row.get::<_, String>(1)?)?;
+    }
+    Ok(out)
+}
+
+fn load_notes(db: &Connection, key: Option<&str>) -> Result<Value> {
+    let mut out = json!({});
+    let mut stmt = db.prepare(if key.is_some() {
+        "SELECT id,payload FROM notes WHERE id=?1"
+    } else {
+        "SELECT id,payload FROM notes"
+    })?;
+    let mut files=db.prepare("SELECT position,bytes FROM note_files JOIN attachments USING(hash) WHERE note=? ORDER BY position DESC")?;
+    let mut rows = stmt.query(rusqlite::params_from_iter(key))?;
     while let Some(row) = rows.next()? {
         let id: String = row.get(0)?;
         let mut data: String = row.get(1)?;
@@ -219,6 +242,8 @@ impl Store {
         let tx = db.transaction()?;
         let result = match v["op"].as_str() {
             Some("load") => load(&tx)?,
+            Some("loadOne") => load_notes(&tx, Some(v["id"].as_str().ok_or("Missing note ID")?))?,
+            Some("noteIndex") => note_index(&tx)?,
             Some("search") => search(&tx, v)?,
             Some("save") => {
                 for (id, n) in v["notes"].as_object().ok_or("Missing notes")? {
@@ -264,6 +289,9 @@ mod tests {
         assert_eq!(handle(&json!({"op":"load"}), &path)?, original);
         assert_eq!(fs::read_to_string(&legacy)?, original.to_string());
         let db = connect(&path)?;
+        assert_eq!(load_notes(&db, Some("a"))?, json!({"a":original["a"]}));
+        assert_eq!(load_notes(&db, Some("missing"))?, json!({}));
+        assert_eq!(note_index(&db)?["a"], json!({"title":"Java Notes","tags":"Tools, DEV","time":1}));
         let search = |db: &Connection, query: &str| super::search(db, &json!({"query":query}));
         let matches = |words: &[&str], titles: &[&str]| {
             super::search(&db, &json!({"query":"test","words":words,"titles":titles})).unwrap()["matches"].clone()
@@ -386,6 +414,7 @@ impl Store {
                 "SELECT sqlcipher_export('plain_backup');
                 PRAGMA plain_backup.user_version=1;
                 DROP TABLE IF EXISTS plain_backup.s3_status;
+                DROP TABLE IF EXISTS plain_backup.s3_history;
                 DROP TABLE IF EXISTS plain_backup.s3_base;",
             );
             db.execute_batch("DETACH DATABASE plain_backup")?;
@@ -656,6 +685,29 @@ impl Store {
         self.snapshot_inner(true)
     }
 
+    pub fn snapshot_for(&mut self, cfg: &Value) -> Result<crate::s3::Snapshot> {
+        let mut snap = self.snapshot()?;
+        let previous = &self.1.as_ref().ok_or("Database locked")?.ring["s3"];
+        if crate::s3::same_location(previous, cfg) {
+            snap.known_target = true;
+        } else {
+            let db = self.0.as_ref().ok_or("Database locked")?;
+            let target = crate::s3::target_id(cfg);
+            snap.base.clear();
+            if db.table_exists(None, "s3_history")? {
+                use rusqlite::OptionalExtension;
+                let prior: Option<String> = db.query_row(
+                    "SELECT baseline FROM s3_history WHERE target=?", [target], |r| r.get(0)
+                ).optional()?;
+                if let Some(data) = prior {
+                    snap.base = serde_json::from_str(&data)?;
+                    snap.known_target = true;
+                }
+            }
+        }
+        Ok(snap)
+    }
+
     fn snapshot_inner(&mut self, with_files: bool) -> Result<crate::s3::Snapshot> {
         let tx = self.0.as_mut().ok_or("Database locked")?.transaction()?;
         let mut notes = std::collections::BTreeMap::new();
@@ -692,7 +744,7 @@ impl Store {
             }
         }
         tx.commit()?;
-        Ok(crate::s3::Snapshot { notes, files, base })
+        Ok(crate::s3::Snapshot { notes, files, base, known_target: false })
     }
 }
 
@@ -757,6 +809,9 @@ impl Store {
         cfg: Value,
         mut out: crate::s3::Outcome,
     ) -> Result<Value> {
+        let previous = self.1.as_ref().map(|v| v.ring["s3"].clone());
+        let switching = previous.as_ref().is_some_and(|p| !crate::s3::same_location(p, &cfg));
+        let target = crate::s3::target_id(&cfg);
         out.vault.ring["s3"] = cfg;
         if let Some(current) = &self.1 {
             if current.db_key != out.vault.db_key {
@@ -777,6 +832,18 @@ impl Store {
             CREATE TABLE IF NOT EXISTS s3_status(id INTEGER PRIMARY KEY, last INTEGER NOT NULL);
             INSERT OR REPLACE INTO s3_status VALUES(1,CAST(strftime('%s','now') AS INTEGER)*1000);",
         )?;
+        if let Some(old) = previous.filter(|_| switching) {
+            if old["bucket"].is_string() {
+                tx.execute_batch("CREATE TABLE IF NOT EXISTS s3_history(target TEXT PRIMARY KEY, baseline TEXT NOT NULL);")?;
+                tx.execute("INSERT OR REPLACE INTO s3_history SELECT ?, json_group_object(id,digest) FROM s3_base",
+                    [crate::s3::target_id(&old)])?;
+            }
+            tx.execute("DELETE FROM s3_base", [])?;
+            if tx.table_exists(None, "s3_history")? {
+                tx.execute("INSERT INTO s3_base SELECT key,value FROM s3_history,json_each(baseline) WHERE target=?", [&target])?;
+                tx.execute("DELETE FROM s3_history WHERE target=?", [&target])?;
+            }
+        }
         for (id, n) in out.changes.as_object().ok_or("Missing updates")? {
             // A keystroke during network I/O invalidates this note's snapshot.
             // Keep its old baseline so the next sync can resolve the concurrent edit.

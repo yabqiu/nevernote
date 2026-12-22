@@ -143,8 +143,8 @@ impl View {
                 }
             })
             .with_initialization_script(format!(
-                "window.standaloneNote = {}; window.appVersion = {}; window.buildTime = {};",
-                json!(note), json!(env!("CARGO_PKG_VERSION")), json!(build_time())
+                "window.standaloneNote = {}; window.standaloneTitle = {}; window.appVersion = {}; window.buildTime = {};",
+                json!(note), json!(title), json!(env!("CARGO_PKG_VERSION")), json!(build_time())
             ))
             .with_ipc_handler(move |req| {
                 if let Ok(msg) = serde_json::from_str(req.body()) {
@@ -176,7 +176,7 @@ fn auto_plan(settings: &Value, last: &Value) -> Option<(Duration, Value)> {
         return None;
     }
     let cfg = crate::s3::config(settings).ok()?;
-    if ["bucket", "folder", "auth", "profile"]
+    if ["provider", "accountId", "bucket", "folder", "auth", "profile"]
         .iter()
         .any(|k| cfg[*k] != last[*k])
     {
@@ -588,7 +588,7 @@ pub fn run(default_path: PathBuf) {
                     for view in views.values(){view.receive(&reply)}
                     return;
                 }
-                if matches!(op,"exportFolder"|"exportClose"|"exportBegin"|"exportNote"|"exportCancel") {
+                if matches!(op,"exportFolder"|"exportClose"|"exportBegin"|"exportNote"|"exportCancel"|"exportSource") {
                     let view = views.get_mut(&id).unwrap();
                     if op == "exportClose" {
                         view.export = None;
@@ -615,7 +615,19 @@ pub fn run(default_path: PathBuf) {
                             return;
                         }
                     }
-                    let result = unlocked.and_then(|_| crate::export::handle(&mut view.export,view.export_folder.as_deref(),&msg));
+                    let result = unlocked.and_then(|_| {
+                        if op == "exportSource" && view.export.is_some() {
+                            let key = msg["id"].as_str().ok_or("Missing note ID")?;
+                            let mut data = store.handle(&json!({"op":"loadOne","id":key}), &path)?;
+                            if data[key].is_null() || data[key]["deleted"] == true {
+                                return Err("Note unavailable".into());
+                            }
+                            let mut result = json!({});
+                            result["source"] = data[key].take();
+                            return Ok(result);
+                        }
+                        crate::export::handle(&mut view.export,view.export_folder.as_deref(),&msg)
+                    });
                     match result {
                         Ok(data) => view.receive(&json!({"op":"exportResult","data":data})),
                         Err(e) => {
@@ -636,6 +648,12 @@ pub fn run(default_path: PathBuf) {
                             return Ok(true);
                         }
                         if op == "s3Draft" {
+                            // Preserve a legacy or restored destination before its first switch.
+                            let old = catalog.state(&path, &store.status()["config"]);
+                            let current = &old["config"];
+                            if current["s3Path"].is_string() && (current["provider"] == "r2") != (msg["provider"] == "r2") {
+                                catalog.draft(&path, current)?;
+                            }
                             catalog.draft(&path, &msg)?;
                             reschedule=true;
                             return Ok(true);
@@ -666,6 +684,18 @@ pub fn run(default_path: PathBuf) {
                         return;
                     }
                     views[&id].receive(&json!({"op":"vaultStatus","security":store.status()}));
+                    let view = &views[&id];
+                    if let Some(key) = view.note.as_deref() {
+                        // The main window already maintains the library-wide sync overview.
+                        let mut reply = json!({"op":"load"});
+                        match store.handle(&json!({"op":"loadOne","id":key}), &path) {
+                            Ok(data) => reply["data"] = data,
+                            Err(e) => reply["error"] = Value::String(e.to_string()),
+                        }
+                        view.receive(&reply);
+                        view.receive(&status(overview.0.len(),overview.1));
+                        return;
+                    }
                 }
                 if op.starts_with("vault") {
                     let result = if backup_busy && op=="vaultEnable" {
@@ -732,7 +762,7 @@ pub fn run(default_path: PathBuf) {
                         }
                         let preparing=json!({"op":"s3Progress","data":{"stage":"Preparing notes","done":0,"total":0}});
                         for view in views.values(){view.receive(&preparing)}
-                        let local = if restoring { crate::s3::Snapshot::default() } else { store.snapshot()? };
+                        let local = if restoring { crate::s3::Snapshot::default() } else { store.snapshot_for(&cfg)? };
                         if cfg["auth"] == "keys" && !restoring {
                             let mut save = msg.clone();
                             for k in ["password", "recovery", "newPassword"] {
@@ -872,7 +902,7 @@ pub fn run(default_path: PathBuf) {
                     "preferences" | "setPreferences" => {
                         preferences(&msg, &default_path.with_file_name("settings.json")).map_err(Into::into)
                     }
-                    "load" | "sync" | "save" | "search" => store.handle(&msg, &path),
+                    "load" | "sync" | "save" | "search" | "noteIndex" => store.handle(&msg, &path),
                     _ => return,
                 };
                 match result {
@@ -1277,5 +1307,14 @@ fn automatic_sync_settings() {
     settings["s3Path"] = json!("s3://my-bucket/other");
     assert!(auto_plan(&settings, &last).is_none());
     settings["auth"] = json!("vault");
-    assert!(auto_plan(&settings, &crate::s3::config(&settings).unwrap()).is_some());
+    let aws = crate::s3::config(&settings).unwrap();
+    assert!(auto_plan(&settings, &aws).is_some());
+    settings["provider"] = json!("r2");
+    settings["accountId"] = json!("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+    settings["s3Path"] = json!("r2://my-bucket/other");
+    assert!(auto_plan(&settings, &aws).is_none());
+    let r2 = crate::s3::config(&settings).unwrap();
+    assert!(auto_plan(&settings, &r2).is_some());
+    settings["accountId"] = json!("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+    assert!(auto_plan(&settings, &r2).is_none());
 }

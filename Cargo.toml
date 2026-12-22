@@ -1,6 +1,6 @@
 [package]
 name = "nevernote"
-version = "0.5.7"
+version = "0.0.7"
 edition = "2024"
 
 [dependencies]
@@ -32,7 +32,7 @@ panic="abort"
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6.4"
 objc2-foundation = {version="0.3.2",default-features=false,features=["NSString","NSDate","NSDateFormatter","NSFormatter","NSLocale","NSTimeZone"]}
-objc2-app-kit = {version="0.3.2",default-features=false,features=["NSApplication","NSMenu","NSMenuItem","NSEvent","NSImage","NSAlert","NSWindow"]}
+objc2-app-kit = {version="0.3.2",default-features=false,features=["NSApplication","NSMenu","NSMenuItem","NSCell","NSEvent","NSImage","NSAlert","NSWindow"]}
 
 [dev-dependencies]
 aws-smithy-http-client = { version = "1.6", features = ["test-util"] }

@@ -21,45 +21,89 @@ export function highlight(pre, language, source) {
   pre.replaceChildren(code);
 }
 
-// WebKit may leave the first line as a bare text node and wrap later lines in divs.
-function fences(edit, selection) {
-  if (!edit.textContent.includes('```')) return false;
-  let start,
-    language,
-    lines,
-    changed = false;
+// WebKit mixes bare inline runs with paragraphs and BR-delimited soft lines.
+function* fenceRows(edit) {
+  let first, last, text = '';
+  function row() {
+    const result = { first, last, text: text.replace(/\u00a0/g, ' ').replace(/\u200b/g, '') };
+    first = last = null;
+    text = '';
+    return result;
+  }
+  const unsafe = 'div,p,table,img,input,pre,svg,video,[contenteditable=false],a[data-attachment]';
   for (const node of Array.from(edit.childNodes)) {
-    const plain =
-      node.nodeType === Node.TEXT_NODE ||
-      (node.nodeType === Node.ELEMENT_NODE &&
-        node.matches('div:not([class]),p,br') &&
-        !node.querySelector('div,p,table,img,input,pre,br:not(:only-child)'));
+    if (node.nodeName === 'BR') {
+      first ??= node;
+      last = node;
+      yield row();
+      continue;
+    }
+    const paragraph = node.matches?.('div:not([class]),p');
+    const inline = node.nodeType === Node.TEXT_NODE || node.matches?.('span,font,b,strong,i,em,u,s,a,code');
+    const plain = (paragraph || inline) && !node.matches?.('[contenteditable=false],a[data-attachment]') &&
+      !node.querySelector?.(unsafe);
+    if ((!plain || paragraph) && first) yield row();
     if (!plain) {
+      yield null;
+      continue;
+    }
+    first ??= node;
+    last = node;
+    if (node.querySelector?.('br')) {
+      const walker = document.createTreeWalker(node, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+      while (walker.nextNode()) {
+        const part = walker.currentNode;
+        if (part.nodeName === 'BR') text += '\n';
+        if (part.nodeType === Node.TEXT_NODE) text += part.data;
+      }
+      // A final BR holds the caret in an empty block or after a soft break.
+      if (paragraph && node.lastChild?.nodeName === 'BR') text = text.slice(0, -1);
+    } else text += node.textContent;
+    if (paragraph) yield row();
+  }
+  if (first) yield row();
+}
+
+const openingFence = /^[ \t]*```[ \t]*([\w+#.-]*)[ \t]*$/;
+function fences(edit, selection, inlineNode = null) {
+  if (!edit.textContent.includes('```')) return false;
+  let start, language, lines, changed = false;
+  for (const row of fenceRows(edit)) {
+    if (!row) {
       start = null;
       continue;
     }
-    const text = node.textContent.replaceAll('\u00a0', ' ');
+    const parts = row.text.split(/\r?\n/);
     if (!start) {
-      const match = text.match(/^\s*```([\w+#.-]*)[ \t]*$/);
+      const match = parts[0].match(openingFence);
       if (match) {
-        start = node;
+        start = row.first;
         language = match[1] || 'plaintext';
         lines = [];
+        parts.shift();
       }
+    }
+    if (inlineNode) {
+      if (row.last.contains(inlineNode) || row.first.contains(inlineNode)) return !!start;
+    }
+    if (!start) continue;
+    const closing = parts.findIndex(line => line.trim() === '```');
+    if (closing === -1) {
+      lines.push(...parts);
       continue;
     }
-    if (text.trim() !== '```') {
-      lines.push(text);
+    // Never consume unrelated text following a closing fence in the same paragraph.
+    if (closing !== parts.length - 1) {
+      start = null;
       continue;
     }
+    lines.push(...parts.slice(0, closing));
     const block = document.createRange();
     block.setStartBefore(start);
-    block.setEndAfter(node);
-    if (
-      !selection ||
-      !block.intersectsNode(selection.startContainer) ||
-      selection.startContainer === edit
-    ) {
+    block.setEndAfter(row.last);
+    const inside = selection && selection.startContainer !== edit &&
+      block.intersectsNode(selection.startContainer);
+    if (!inlineNode && !inside) {
       const pre = document.createElement('pre');
       highlight(pre, language, lines.join('\n'));
       block.deleteContents();
@@ -201,7 +245,28 @@ function setupCodeCopy(edit) {
   };
 }
 
+function inlineCode(edit, event) {
+  if (event.isComposing || event.inputType !== 'insertText' || event.data !== '`') return;
+  const selection = getSelection();
+  const node = selection.anchorNode;
+  if (!selection.isCollapsed || node?.nodeType !== Node.TEXT_NODE ||
+      !edit.contains(node) || node.parentElement.closest('pre,code,[contenteditable=false]')) return;
+  const end = selection.anchorOffset;
+  const match = node.data.slice(0, end).match(/(?<![`\\])`([^`\r\n]+)`$/);
+  if (!match || !match[1].trim() || node.data[end] === '`') return;
+
+  // Backticks inside an unfinished fenced block belong to its source.
+  if (fences(edit, null, node)) return;
+  const code = document.createElement('code');
+  code.textContent = match[1];
+  selection.setBaseAndExtent(node, match.index, node, end);
+  // A zero-width caret stop keeps subsequent typing outside the code run.
+  if (!document.execCommand('insertHTML', false, code.outerHTML + '\u200b'))
+    selection.collapse(node, end);
+}
+
 export function codeBlocks(edit, save) {
+  edit.addEventListener('input', event => inlineCode(edit, event), true);
   setupCodeCopy(edit);
   let dirty = null,
     updating = false;

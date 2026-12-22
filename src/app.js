@@ -1,3 +1,4 @@
+import { setupEditorMenus, presets } from './editor-menu.js';
 import { setupExport } from './markdown-export.js';
 import { checklist } from './checklist.js';
 import { setupTrash } from './trash.js';
@@ -31,11 +32,10 @@ let notes = {},
 // Keep the bar mounted while focus moves between the editor and its controls.
 const bar = $('bar');
 const editingSurface = '#edit, #bar, #blocks, #imageFrame, #tablePicker, #tableTools';
-let pickingCaret = false;
+let pickingCaret = false, formattingBar = true;
 function updateToolbar() {
   if (pickingCaret || (modal.open && !bar.hidden)) return;
-  bar.hidden = !document.activeElement.closest(editingSurface);
-  if (bar.hidden) closeSize();
+  bar.hidden = !formattingBar || !document.activeElement.closest(editingSurface);
 }
 document.addEventListener(
   'pointerdown',
@@ -60,7 +60,16 @@ modal.addEventListener('close', updateToolbar);
 bar.addEventListener('mousedown', (e) => {
   if (e.target.closest('button')) e.preventDefault();
 });
-const send = (op, extra = {}) => window.ipc.postMessage(JSON.stringify({ op, ...extra }));
+let pendingSaves = 0, savingTimer;
+const send = (op, extra = {}) => {
+  if (op === 'save' && ++pendingSaves === 1) {
+    // Fast local saves should not flash a message on every keystroke.
+    savingTimer = setTimeout(() => {
+      if (!status.textContent) status.textContent = 'Saving…';
+    }, 250);
+  }
+  window.ipc.postMessage(JSON.stringify({ op, ...extra }));
+};
 const live = () =>
   Object.keys(notes)
     .filter((k) => !notes[k].deleted)
@@ -282,7 +291,6 @@ function returnHome() {
   noteFind.close();
   clearImage();
   closePicker();
-  closeSize();
   $('blocks').hidden = true;
   range = null;
   id = null;
@@ -376,7 +384,6 @@ window.openMarkdownImport = () => {
     }
     const first = Object.keys(imported)[0];
     Object.assign(notes, imported);
-    status.textContent = 'Saving…';
     send('save', { notes: imported });
     if (standalone) openNote(first);
     else {
@@ -470,6 +477,9 @@ edit.onclick = (e) => {
     }
   }
   else if (key) status.textContent = 'Linked note unavailable';
+  else if ((e.metaKey || e.ctrlKey) && /^https?:\/\//i.test(link.getAttribute('href'))) {
+    send('openWebLink', { url: link.href });
+  }
 };
 edit.onchange = (e) => {
   if (e.target.type === 'checkbox') {
@@ -489,11 +499,10 @@ function save(event) {
     title: $('title').value,
     tags: tagEditor.value(),
     text: titleOnly ? previous.text : edit.innerText.replaceAll(String.fromCharCode(8203), ''),
-    html: titleOnly ? previous.html : edit.innerHTML,
+    html: titleOnly ? previous.html : edit.innerHTML.replaceAll('</code>\u200b', '</code>'),
     time: Date.now(),
   };
   showDates(notes[id]);
-  status.textContent = 'Saving…';
   send('save', { notes: { [id]: notes[id] } });
   refreshEditedRow(id, previous);
 }
@@ -524,6 +533,13 @@ const exportReply = setupExport(send, () => {
 });
 const vaultUI = securityUI(send);
 window.receive = ({ error, data, op, request, security, busy }) => {
+  if (op === 'save') {
+    pendingSaves = Math.max(0, pendingSaves - 1);
+    if (!pendingSaves) {
+      clearTimeout(savingTimer);
+      if (!error) status.textContent = '';
+    }
+  }
   if (op === 'updateResult') return updateResult(data, error);
   if (op === 'backupStatus') return backup.receive({data,error,busy});
   if (op === 'exportResult') return exportReply({data,error});
@@ -566,21 +582,39 @@ window.receive = ({ error, data, op, request, security, busy }) => {
       document.documentElement.classList.remove('openingNote');
       send('noteIndex');
     }
-    status.textContent = status.textContent === 'Syncing…' ? 'Merged with folder' : 'Local workspace';
-  } else status.textContent = 'Saved locally';
+    status.textContent = '';
+  }
 };
 function showSidebar(visible) {
   $('sidebar').hidden = !visible;
   window.dispatchEvent(new Event('resize'));
 }
+function focusSearch() {
+  noteFind.close();
+  if ($('sidebar').hidden) showSidebar(true);
+  $('search').focus();
+  $('search').select();
+}
 const noteFind = setupFind(edit);
 showSidebar(!standalone);
 document.addEventListener('keydown', (e) => {
-  if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || e.isComposing ||
+  if (!(e.metaKey || e.ctrlKey) || e.altKey || e.isComposing ||
       document.querySelector('dialog[open]')) return;
+  if (e.shiftKey) {
+    if (!standalone && e.key.toLowerCase() === 'f') {
+      e.preventDefault();
+      focusSearch();
+    }
+    return;
+  }
   if (e.key.toLowerCase() === 'f') {
     e.preventDefault();
     if (id) noteFind.open();
+    return;
+  }
+  if (e.key.toLowerCase() === 'k' && e.target === edit) {
+    e.preventDefault();
+    if (!e.repeat) editLink();
     return;
   }
   if (standalone) return;
@@ -594,12 +628,6 @@ document.addEventListener('keydown', (e) => {
     if (!e.repeat) showSidebar($('sidebar').hidden);
     return;
   }
-  if (e.key.toLowerCase() !== 'k') return;
-  noteFind.close();
-  e.preventDefault();
-  if ($('sidebar').hidden) showSidebar(true);
-  $('search').focus();
-  $('search').select();
 });
 searchTags(existingTags, render);
 for (const el of [edit, $('title')]) el.oninput = save;
@@ -675,7 +703,6 @@ const folderSync = () =>
     'Encrypted sync',
     '<p>Enter a local folder synced by your cloud provider. Wait for it to finish downloading first. The newest edit wins per note.</p><input id="folder" placeholder="/Users/…/Cloud/Notes"><input id="pass" type="password" placeholder="Vault passphrase (12+ characters)"><p>Local notes are stored in plaintext. A lost passphrase cannot be recovered.</p>',
     () => {
-      status.textContent = 'Syncing…';
       document.body.inert = true;
       send('sync', { folder: $('folder').value, pass: $('pass').value });
     },
@@ -693,19 +720,27 @@ listStyle.onchange = () => {
   const type = listStyle.value || activeList;
   if (type) cmd(type === 'ol' ? 'insertOrderedList' : 'insertUnorderedList');
 };
+const formatButtons = [...bar.querySelectorAll('[data-c]')];
 function syncSelection() {
   const s = getSelection();
   if (!s.rangeCount || !edit.contains(s.anchorNode) || !edit.contains(s.focusNode)) return;
   range = s.getRangeAt(0).cloneRange();
   const node = s.focusNode;
   const element = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
-  if ($('sizePopup').hidden) {
+  $('webLink').setAttribute('aria-pressed', String(!!selectedLink(range)));
+  const formats = selectionFormats(range);
+  for (const button of formatButtons) {
+    const command = button.dataset.c;
+    const pressed = formats ? formats[command] : document.queryCommandState(command);
+    button.setAttribute('aria-pressed', String(pressed));
+  }
+  if (document.activeElement !== fontSize) {
     const adjacent = node.nodeType === 1 && node.childNodes[s.focusOffset - 1];
     const atCaret =
       adjacent?.nodeType === 1 && adjacent.matches('font,span,strong,b,i,u,em')
         ? adjacent
         : element;
-    showSize(Math.round(parseFloat(getComputedStyle(atCaret).fontSize) * 10) / 10);
+    showSize(formats?.px ?? Math.round(parseFloat(getComputedStyle(atCaret).fontSize) * 10) / 10);
   }
   showList(element.closest('ul,ol')?.localName ?? '');
   $('heading').value = element.closest('h1,h2,h3')?.localName ?? 'p';
@@ -720,11 +755,47 @@ function cmd(c, v) {
     s.removeAllRanges();
     s.addRange(range);
   }
+  applyCommand(c, v);
+}
+function applyCommand(c, v) {
   document.execCommand(c, false, v);
   syncSelection();
   save();
 }
-for (const b of document.querySelectorAll('[data-c]')) b.onclick = () => cmd(b.dataset.c);
+const modifier = window.nevernoteWindows ? 'Ctrl' : '⌘';
+const inlineKeys = { b: 'bold', i: 'italic', u: 'underline' };
+for (const button of formatButtons) {
+  const key = button.dataset.c === 'strikeThrough'
+    ? 'Shift+X'
+    : Object.keys(inlineKeys).find(k => inlineKeys[k] === button.dataset.c).toUpperCase();
+  button.title = button.getAttribute('aria-label') + ' (' + modifier + '+' + key + ')';
+  button.setAttribute('aria-keyshortcuts', (window.nevernoteWindows ? 'Control+' : 'Meta+') + key);
+  button.onclick = () => cmd(button.dataset.c);
+}
+$('heading').title = 'Body / H1–H3 (' + modifier + (window.nevernoteWindows ? '+Alt' : '+Option') + '+0–3)';
+listStyle.title = 'Numbered / bulleted list (' + modifier + '+Shift+7 / 8)';
+edit.addEventListener('keydown', e => {
+  if (e.defaultPrevented || e.isComposing || e.target !== edit ||
+      (window.nevernoteWindows ? !e.ctrlKey || e.metaKey : !e.metaKey || e.ctrlKey)) return;
+  const selection = getSelection();
+  if (!selection.rangeCount || !edit.contains(selection.anchorNode) ||
+      !edit.contains(selection.focusNode)) return;
+  let command, value;
+  if (e.altKey) {
+    if (e.shiftKey || e.getModifierState('AltGraph') || !/^Digit[0-3]$/.test(e.code)) return;
+    command = 'formatBlock';
+    value = ['p', 'h1', 'h2', 'h3'][Number(e.code.slice(-1))];
+  } else if (e.shiftKey) {
+    if (e.code === 'Backslash') command = 'removeFormat';
+    else command = { Digit7: 'insertOrderedList', Digit8: 'insertUnorderedList', KeyX: 'strikeThrough' }[e.code];
+  } else {
+    command = inlineKeys[e.key.toLowerCase()];
+  }
+  if (!command) return;
+  e.preventDefault();
+  // Keep the live selection and pending typing styles intact between shortcuts.
+  if (!e.repeat) applyCommand(command, value);
+});
 $('heading').onchange = (e) => cmd('formatBlock', e.target.value);
 for (const [id, action] of [
   ['color', 'foreColor'],
@@ -737,52 +808,71 @@ for (const [id, action] of [
     cmd(action, input.value);
   };
 }
-const fontSize = $('size'),
-  sizeButton = $('sizeButton'),
-  sizePopup = $('sizePopup');
+const fontSize = $('size');
+for (const px of presets) fontSize.add(new Option(px + ' px', String(px), px === 17, px === 17));
 for (let px = 10; px <= 32; px++)
   $('editorSize').add(new Option(px + ' px', String(px), px === 17, px === 17));
+function hasDecoration(element, line) {
+  // Text decoration can come from an ancestor even when a child reports none.
+  for (let el = element; el && el !== edit; el = el.parentElement) {
+    if (getComputedStyle(el).textDecorationLine.includes(line)) return true;
+  }
+  return false;
+}
+function selectionFormats(selected) {
+  // At a caret the browser also knows styles toggled before the next keystroke.
+  if (selected.collapsed) return null;
+  const root = selected.commonAncestorContainer;
+  const nodes = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let result;
+  for (let text = root.nodeType === Node.TEXT_NODE ? root : nodes.nextNode(); text; text = nodes.nextNode()) {
+    if (!selected.intersectsNode(text) || !text.length ||
+        (text === selected.startContainer && selected.startOffset === text.length) ||
+        (text === selected.endContainer && !selected.endOffset)) continue;
+    const el = text.parentElement;
+    const style = getComputedStyle(el);
+    const px = Math.round(parseFloat(style.fontSize) * 10) / 10;
+    result ??= { px, bold: true, italic: true, underline: true, strikeThrough: true };
+    if (result.px !== px) result.px = '';
+    result.bold &&= Number(style.fontWeight) >= 600;
+    result.italic &&= style.fontStyle !== 'normal';
+    result.underline &&= hasDecoration(el, 'underline');
+    result.strikeThrough &&= hasDecoration(el, 'line-through');
+    if (!result.px && !result.bold && !result.italic && !result.underline && !result.strikeThrough) break;
+  }
+  return result;
+}
 function showSize(px) {
-  fontSize.value = px;
-  $('sizePreview').style.fontSize = px + 'px';
-  $('sizeLabel').textContent = px + ' px';
-  fontSize.setAttribute('aria-valuetext', px + ' pixels');
-}
-function closeSize() {
-  sizePopup.hidden = true;
-  sizeButton.setAttribute('aria-expanded', 'false');
-}
-sizeButton.onclick = () => {
-  if (!sizePopup.hidden) {
-    closeSize();
+  if (fontSize.value === String(px)) return;
+  // Keep imported sizes and heading sizes visible without accumulating options.
+  fontSize.querySelector('[data-custom]')?.remove();
+  if (px === '') {
+    fontSize.selectedIndex = -1;
     return;
   }
-  syncSelection();
-  $('sizePreview').textContent = getSelection().toString().trim().slice(0, 18) || 'Aa';
-  sizePopup.hidden = false;
-  sizeButton.setAttribute('aria-expanded', 'true');
-};
-document.addEventListener('pointerdown', (e) => {
-  if (!$('sizeControl').contains(e.target)) closeSize();
-});
-document.addEventListener('keydown', (e) => {
-  if (sizePopup.hidden) return;
-  if (e.key === 'Escape') {
-    closeSize();
-    edit.focus();
-  } else if (e.target !== fontSize) closeSize();
-});
-fontSize.oninput = () => showSize(fontSize.value);
-fontSize.onchange = () => {
-  const px = fontSize.value;
-  closeSize();
-  const selection = getSelection();
-  const saved = range?.cloneRange();
-  edit.focus();
-  if (saved && edit.contains(saved.commonAncestorContainer)) {
-    selection.removeAllRanges();
-    selection.addRange(saved);
+  if (!presets.includes(Number(px))) {
+    const option = new Option(px + ' px', String(px));
+    option.dataset.custom = '';
+    fontSize.add(option, [...fontSize.options].find(item => Number(item.value) > Number(px)) ?? null);
   }
+  fontSize.value = px;
+}
+let sizeRange;
+fontSize.onpointerdown = () => {
+  syncSelection();
+  sizeRange = range?.cloneRange();
+};
+fontSize.onfocus = () => { sizeRange ??= range?.cloneRange(); };
+fontSize.onblur = () => { sizeRange = null; };
+fontSize.onchange = () => applySize(fontSize.value);
+function applySize(px) {
+  const selection = getSelection();
+  const saved = sizeRange ?? range?.cloneRange();
+  sizeRange = null;
+  if (!saved || !edit.contains(saved.commonAncestorContainer)) return;
+  edit.focus();
+  selection.removeAllRanges();
+  selection.addRange(saved);
   if (!selection.rangeCount || !edit.contains(selection.anchorNode)) return;
   if (selection.isCollapsed) {
     // Keep a caret inside the new style until the next character is typed.
@@ -800,7 +890,7 @@ fontSize.onchange = () => {
   syncSelection();
   showSize(px);
   save();
-};
+}
 const insert = (h) => cmd('insertHTML', h + '<p><br></p>');
 const tableButton = $('table'), picker = $('tablePicker'), grid = $('tableGrid');
 function insertTable(cols, rows) {
@@ -990,7 +1080,13 @@ if (window.nevernoteWindows) {
   $('count').title = 'Notes overview (Ctrl+1)';
   $('emptyOverview').textContent = $('emptyOverview').textContent.replace('⌘N', 'Ctrl+N');
   document.addEventListener('keydown', e => {
-    if (!e.ctrlKey || e.altKey || e.isComposing || document.querySelector('dialog[open]')) return;
+    if (e.altKey || e.isComposing || document.querySelector('dialog[open]')) return;
+    if (e.key === 'F11' && !e.ctrlKey && !e.shiftKey) {
+      e.preventDefault();
+      if (!e.repeat) editorCommand('fullscreen');
+      return;
+    }
+    if (!e.ctrlKey) return;
     const action = (e.shiftKey ? {i:'import',e:'export'} : {n:'new',o:'open'})[e.key.toLowerCase()];
     if (!action) return;
     e.preventDefault();
@@ -1009,6 +1105,81 @@ function textBlock(label, build) {
   dialog(label, '<input id="blockText" placeholder="Enter text" autofocus>', () =>
     insert(build(escapeText($('blockText').value) || '<br>')),
   );
+}
+function selectedLink(selected) {
+  const node = selected.commonAncestorContainer;
+  const el = node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+  const link = el.closest('a') || (selected.endOffset === selected.startOffset + 1 &&
+    node.childNodes[selected.startOffset]?.closest?.('a'));
+  return link && !link.matches('[data-note],[data-attachment]') ? link : null;
+}
+const webLink = $('webLink');
+webLink.title = 'Insert or edit link (' + modifier + '+K)';
+webLink.setAttribute('aria-keyshortcuts', window.nevernoteWindows ? 'Control+K' : 'Meta+K');
+webLink.onclick = editLink;
+function editLink() {
+  syncSelection();
+  if (!range || !edit.contains(range.commonAncestorContainer)) return;
+  const original = range.cloneRange();
+  const link = selectedLink(original);
+  const target = original.cloneRange();
+  if (link) target.selectNodeContents(link);
+  const container = target.commonAncestorContainer;
+  const root = container.nodeType === Node.TEXT_NODE ? container.parentElement : container;
+  if (root.closest('a[data-attachment],a[data-note],pre,[contenteditable=false]') ||
+      target.cloneContents().querySelector('a[data-attachment],a[data-note],img,pre,[contenteditable=false]')) {
+    status.textContent = 'Select editable text to add a link.';
+    return;
+  }
+  const panel = $('linkDialog'), url = $('linkUrl'), text = $('linkText');
+  const initial = target.toString();
+  text.value = initial;
+  url.value = link?.getAttribute('href') || (/^https?:\/\/\S+$/i.test(initial) ? initial : '');
+  url.setCustomValidity('');
+  url.oninput = () => url.setCustomValidity('');
+  $('linkHeading').textContent = link ? 'Edit link' : 'Insert link';
+  $('linkApply').textContent = link ? 'Apply' : 'Insert';
+  $('unlink').hidden = !link;
+  function finish(action, href) {
+    panel.close();
+    if (!edit.contains(original.commonAncestorContainer) || (link && !edit.contains(link))) return;
+    range = original;
+    if (!action) {
+      edit.focus();
+      getSelection().removeAllRanges();
+      getSelection().addRange(original);
+      return;
+    }
+    range = target;
+    if (action === 'unlink') cmd('unlink');
+    else if (initial && text.value === initial) cmd('createLink', href);
+    else {
+      const anchor = document.createElement('a');
+      anchor.href = href;
+      anchor.textContent = text.value || href;
+      if (link) range.selectNode(link);
+      cmd('insertHTML', anchor.outerHTML);
+    }
+  }
+  panel.oncancel = e => { e.preventDefault(); finish(); };
+  $('linkCancel').onclick = () => finish();
+  $('unlink').onclick = () => finish('unlink');
+  $('linkForm').onsubmit = e => {
+    e.preventDefault();
+    let value = url.value.trim();
+    if (value && !/^[a-z][a-z0-9+.-]*:/i.test(value)) value = 'https://' + value;
+    let parsed;
+    try { parsed = new URL(value); } catch {}
+    if (!parsed || !['http:', 'https:'].includes(parsed.protocol)) {
+      url.setCustomValidity('Enter an HTTP or HTTPS URL.');
+      url.reportValidity();
+      return;
+    }
+    finish('apply', parsed.href);
+  };
+  panel.showModal();
+  url.focus();
+  url.select();
 }
 function noteLink() {
   const keys = live().filter((k) => k !== id);
@@ -1179,4 +1350,92 @@ function navigateChoices(e) {
 };
 document.addEventListener('pointerdown', (e) => {
   if (!menu.contains(e.target)) menu.hidden = true;
+});
+
+function menuState() {
+  const available = ready && !document.body.inert && !document.querySelector('dialog[open]');
+  const note = available && !!id && !$('notePane').hidden;
+  const editing = note && !!document.activeElement.closest(editingSurface + ', #winFormat, #winInsert, #winView')
+    && !!range && edit.contains(range.commonAncestorContainer);
+  const checked = [];
+  if (!$('sidebar').hidden) checked.push('sidebar');
+  if (formattingBar) checked.push('toolbar');
+  if (editing) {
+    for (const button of formatButtons) {
+      if (button.getAttribute('aria-pressed') === 'true') checked.push(button.dataset.c);
+    }
+    if (webLink.getAttribute('aria-pressed') === 'true') checked.push('webLink');
+    checked.push($('heading').value, 'size' + fontSize.value);
+    if (activeList) checked.push(activeList);
+  }
+  const unlocking = $('vaultDialog').matches('.unlock[open]');
+  const help = available || (unlocking && !document.querySelector('dialog[open]:not(#vaultDialog)'));
+  return {unlocking, help, ready:available, main:available && !standalone, note, editing, checked};
+}
+
+function editorCommand(key) {
+  const state = menuState();
+  if (key === 'documentation' && state.help) {
+    const guide = $('documentation');
+    if (state.unlocking) {
+      const field = $('oldRow').hidden ? $('vaultKey') : $('vaultOld');
+      guide.addEventListener('close', () => {
+        if ($('vaultDialog').open) field.focus();
+      }, {once:true});
+    }
+    guide.showModal();
+    guide.querySelector('[aria-selected="true"]').focus();
+    return;
+  }
+  if (!state.ready) return;
+  if (key === 'fullscreen') return send('toggleFullscreen');
+  if (key === 'toolbar') {
+    formattingBar = !formattingBar;
+    if (state.editing) edit.focus();
+    updateToolbar();
+    return;
+  }
+  if (key === 'find' && state.note) return noteFind.open();
+  if (state.main) {
+    if (key === 'overview') return returnHome();
+    if (key === 'search') return focusSearch();
+    if (key === 'sidebar') return showSidebar($('sidebar').hidden);
+  }
+  if (!state.editing) return;
+  if (document.activeElement !== edit) {
+    const saved = range.cloneRange();
+    edit.focus();
+    getSelection().removeAllRanges();
+    getSelection().addRange(saved);
+  }
+  if (formatButtons.some(b => b.dataset.c === key)) return applyCommand(key);
+  if (['p','h1','h2','h3'].includes(key)) return applyCommand('formatBlock', key);
+  if (key.startsWith('size') && presets.includes(Number(key.slice(4)))) return applySize(key.slice(4));
+  if (key === 'clear') return applyCommand('removeFormat');
+  if (key === 'ul' || key === 'ol') return applyCommand(key === 'ul' ? 'insertUnorderedList' : 'insertOrderedList');
+  if (key === 'noteLink') return noteLink();
+  if (key === 'divider') return insert('<hr>');
+  if (key === 'table') return $('customTable').click();
+  // A native menu callback has no browser user gesture for file/color pickers.
+  if (key === 'image') {
+    dialog('Insert image', '<input id="menuImage" type="file" accept="image/png,image/jpeg,image/webp,image/gif">',
+      () => insertImage($('menuImage').files[0]));
+    $('ok').disabled = true;
+    $('menuImage').onchange = () => { $('ok').disabled = !$('menuImage').files.length; };
+    return;
+  }
+  if (key === 'color' || key === 'highlightColor') {
+    const field = $(key);
+    dialog(key === 'color' ? 'Text color' : 'Background color', '<input id="menuColor" type="color">', () => {
+      field.value = $('menuColor').value;
+      field.onchange();
+    }, 'Apply');
+    $('menuColor').value = field.value;
+    return;
+  }
+  if (['webLink','checkboxTool','code','flow'].includes(key)) $(key).click();
+}
+const refreshMenu = setupEditorMenus(send, menuState, key => {
+  editorCommand(key);
+  refreshMenu();
 });

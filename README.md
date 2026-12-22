@@ -2,7 +2,32 @@
 
 A local-first notebook for macOS and Windows built with Rust, Tao, Wry and SQLite. It includes a rich text editor, full-text and tag search, Markdown import, embedded attachments, offline Mermaid diagrams and optional sync.
 
+Open **Help → Nevernote Documentation** for the offline user guide.
+
 ![Nevernote showing a sample note with a Mermaid diagram, Python code, a checklist and tags](assets/Nevernote-intro.png)
+
+## Editor menus
+
+On macOS, use the system menu bar. On Windows, use the menus at the top of the window. Focus the note body to enable **Format** and **Insert**.
+
+- **Format** applies text styles, headings, font sizes, colors and lists. Clear Formatting removes inline styles from the selection.
+- **Insert** adds links, tables, images, checkboxes, code blocks, Mermaid diagrams and horizontal rules.
+- **View** opens the overview and searches, toggles the sidebar or formatting bar, and switches full screen on or off. The formatting bar setting applies to the current window while it is open.
+
+## Editor shortcuts
+
+In the note body, use Command on macOS or Ctrl on Windows with the keys below. Formatting applies to the selection or to the next text you type.
+
+| Format | Additional keys |
+| --- | --- |
+| Bold, italic, underline | B, I, U |
+| Strikethrough | Shift + X |
+| Clear formatting | Shift + `\` |
+| Insert, edit or remove a web link | K |
+| Numbered or bulleted list | Shift + 7 or Shift + 8 |
+| Body or heading 1–3 | Option + 0–3 on macOS, Alt + 0–3 on Windows |
+
+Command-click a web link (Ctrl-click on Windows) to open it in your browser. Command+Shift+F or Ctrl+Shift+F focuses note search anywhere in the main window.
 
 ## Build on macOS
 
@@ -21,7 +46,7 @@ Run `npm run build` before compiling Rust or testing after frontend changes. The
 
 Extract the entire ZIP into a writable folder, then run `Nevernote.exe`. No Nevernote installer is needed. This build uses the [Microsoft Edge WebView2 Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/). Install the x64 runtime first if Windows does not already have it.
 
-Notes and settings live under `%USERPROFILE%\.nevernote`, outside the extracted folder. Use **File → Backup → Back Up Now** before moving data between computers. **Settings → Sync** also supports restoring an encrypted S3 vault. Use Ctrl+N for a new note, Ctrl+K to search, Ctrl+F to find in a note, Ctrl+Shift+I to import Markdown and Ctrl+, to open Settings.
+Notes and settings live under `%USERPROFILE%\.nevernote`, outside the extracted folder. Use **File → Backup → Back Up Now** before moving data between computers. **Settings → Sync** also supports restoring an encrypted S3 vault. Use Ctrl+N for a new note, Ctrl+Shift+F to search, Ctrl+F to find in a note, Ctrl+Shift+I to import Markdown and Ctrl+, to open Settings.
 
 To build from source, use PowerShell 7, Rust stable for x86_64-pc-windows-msvc, Visual Studio C++ Build Tools with the Windows SDK, Node.js 24, Perl, CMake and NASM. Run `./package-windows.ps1` from the repository root. It creates the executable, ZIP and SHA-256 checksum in the build and distribution directories. SQLCipher links to bundled OpenSSL. Optional external code formatters are not included.
 

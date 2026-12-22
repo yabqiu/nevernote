@@ -11,7 +11,13 @@ use tao::{
     window::{Window, WindowBuilder, WindowId},
 };
 
+#[cfg(target_os = "macos")]
+#[path = "editor_menu.rs"]
+mod editor_menu;
+
 enum Message {
+    #[cfg(target_os = "macos")]
+    EditorCommand(usize),
     AutoSync,
     BackupDone(PathBuf, Result<(), String>),
     SyncProgress(Value),
@@ -30,6 +36,8 @@ enum Message {
     MarkdownHover(WindowId, bool),
 }
 struct View {
+    #[cfg(target_os = "macos")]
+    menu_state: Value,
     export: Option<tempfile::TempDir>,
     export_folder: Option<PathBuf>,
     web: wry::WebView,
@@ -143,7 +151,7 @@ impl View {
                 }
             })
             .with_initialization_script(format!(
-                "window.standaloneNote = {}; window.standaloneTitle = {}; window.appVersion = {}; window.buildTime = {};",
+                "window.nativeEditorMenu = true; window.standaloneNote = {}; window.standaloneTitle = {}; window.appVersion = {}; window.buildTime = {};",
                 json!(note), json!(title), json!(env!("CARGO_PKG_VERSION")), json!(build_time())
             ))
             .with_ipc_handler(move |req| {
@@ -157,6 +165,8 @@ impl View {
             web,
             window,
             note,
+            #[cfg(target_os = "macos")]
+            menu_state: Value::Null,
             export: None,
             export_folder: None,
         })
@@ -224,7 +234,7 @@ pub fn run(default_path: PathBuf) {
     let mut import_files = HashMap::new();
     let mut store = super::storage::Store::default();
     #[cfg(target_os = "macos")]
-    let _menu_target = install_menu(proxy.clone());
+    let editor_menu = install_menu(proxy.clone());
     events.run(move |event, target, flow| {
         if reschedule {
             reschedule=false;
@@ -260,6 +270,12 @@ pub fn run(default_path: PathBuf) {
             }
         }
         if let Event::WindowEvent {window_id, event, ..} = &event {
+            #[cfg(target_os = "macos")]
+            if matches!(event, WindowEvent::Focused(true)) {
+                if let Some(view) = views.get(window_id) {
+                    editor_menu.update(&view.menu_state);
+                }
+            }
             if matches!(event, WindowEvent::Moved(_) | WindowEvent::Resized(_) | WindowEvent::CloseRequested | WindowEvent::Focused(false)) {
                 if let Some(v) = views.get(window_id) {
                     memory.capture(v.note.as_deref(), &v.window);
@@ -363,6 +379,15 @@ pub fn run(default_path: PathBuf) {
                             views.insert(main.window.id(), main);
                         }
                         Err(e) => { database_alert("Cannot open window", &e, false); }
+                    }
+                }
+                return;
+            }
+            #[cfg(target_os = "macos")]
+            Event::UserEvent(Message::EditorCommand(tag)) => {
+                if let Some(view) = views.values().find(|v| v.window.is_focused()) {
+                    if let Some(command) = editor_menu.command(tag) {
+                        let _ = view.web.evaluate_script(&format!("window.editorCommand?.({})", json!(command)));
                     }
                 }
                 return;
@@ -529,6 +554,33 @@ pub fn run(default_path: PathBuf) {
                 let operation = msg["op"].clone();
                 let op = operation.as_str().unwrap_or_default();
 
+                #[cfg(target_os = "macos")]
+                if op == "editorMenuState" {
+                    let view = views.get_mut(&id).unwrap();
+                    view.menu_state = msg["state"].take();
+                    if view.window.is_focused() { editor_menu.update(&view.menu_state); }
+                    return;
+                }
+                if op == "toggleFullscreen" {
+                    let window = &views[&id].window;
+                    let full = window.fullscreen().is_none();
+                    window.set_fullscreen(full.then_some(tao::window::Fullscreen::Borderless(None)));
+                    return;
+                }
+                if op == "openWebLink" {
+                    if let Some(url) = msg["url"].as_str().filter(|s|
+                        (s.starts_with("https://") || s.starts_with("http://"))
+                        && !s.chars().any(|c| c.is_control() || c == '"')) {
+                        #[cfg(target_os = "macos")]
+                        let _ = std::process::Command::new("/usr/bin/open").arg(url).spawn();
+                        #[cfg(windows)]
+                        if let Some(root) = std::env::var_os("SystemRoot") {
+                            let _ = std::process::Command::new(PathBuf::from(root).join("explorer.exe"))
+                                .arg(url).spawn();
+                        }
+                    }
+                    return;
+                }
                 if matches!(op, "checkUpdate" | "downloadUpdate") {
                     let folder = if op == "downloadUpdate" {
                         let Some(dir) = crate::export::folder("Save Nevernote update") else {
@@ -994,7 +1046,7 @@ pub fn run(default_path: PathBuf) {
 #[cfg(target_os = "macos")]
 fn install_menu(
     proxy: tao::event_loop::EventLoopProxy<Message>,
-) -> objc2::rc::Retained<MenuTarget> {
+) -> editor_menu::EditorMenu {
     use objc2::{MainThreadOnly, sel};
     use objc2_app_kit::{NSApplication, NSEventModifierFlags as Flags, NSMenu, NSMenuItem};
     use objc2_foundation::{MainThreadMarker, NSString};
@@ -1021,7 +1073,7 @@ fn install_menu(
             )
         }
     };
-    let target = MenuTarget::alloc(mtm).set_ivars(proxy);
+    let target = MenuTarget::alloc(mtm).set_ivars(MenuState { proxy, ready: std::cell::Cell::new(false) });
     // SAFETY: MenuTarget inherits NSObject's designated initializer.
     let target: objc2::rc::Retained<MenuTarget> = unsafe { objc2::msg_send![super(target), init] };
     let about = add(&app_menu, "About Nevernote", sel!(showAbout:), "");
@@ -1053,6 +1105,9 @@ fn install_menu(
         backup.setTarget(Some(&target));
         export.setTarget(Some(&target));
     }
+    for item in [&settings, &new_note, &import, &export, &backup] {
+        item.setTag(REQUIRES_WORKSPACE);
+    }
     app_menu.addItem(&NSMenuItem::separatorItem(mtm));
     add(&app_menu, "Hide Nevernote", sel!(hide:), "h");
     add(&app_menu, "Quit Nevernote", sel!(terminate:), "q");
@@ -1067,8 +1122,18 @@ fn install_menu(
         .setKeyEquivalentModifierMask(Flags::Command | Flags::Shift | Flags::Option);
     edit.addItem(&NSMenuItem::separatorItem(mtm));
     add(&edit, "Select All", sel!(selectAll:), "a");
+    let editor = editor_menu::EditorMenu::install(&bar, target, mtm);
     app.setMainMenu(Some(&bar));
-    target
+    editor
+}
+
+#[cfg(target_os = "macos")]
+const REQUIRES_WORKSPACE: isize = -1;
+
+#[cfg(target_os = "macos")]
+struct MenuState {
+    proxy: tao::event_loop::EventLoopProxy<Message>,
+    ready: std::cell::Cell<bool>,
 }
 
 #[cfg(target_os = "macos")]
@@ -1076,48 +1141,58 @@ objc2::define_class!(
  #[unsafe(super(objc2::runtime::NSObject))]
  #[name="NevernoteMenuTarget"]
  #[thread_kind=objc2::MainThreadOnly]
- #[ivars=tao::event_loop::EventLoopProxy<Message>]
+ #[ivars=MenuState]
  struct MenuTarget;
  impl MenuTarget{
+    #[unsafe(method(validateMenuItem:))]
+    fn validate_menu_item(&self, item: &objc2_app_kit::NSMenuItem) -> bool {
+      use objc2::DefinedClass;
+      item.tag() != REQUIRES_WORKSPACE || self.ivars().ready.get()
+    }
+    #[unsafe(method(editorAction:))]
+    fn editor_action(&self, sender: &objc2_app_kit::NSMenuItem) {
+      use objc2::DefinedClass;
+      let _ = self.ivars().proxy.send_event(Message::EditorCommand(sender.tag() as usize));
+    }
     #[unsafe(method(newNote:))]
     fn new_note(&self,_sender:&objc2::runtime::AnyObject){
       use objc2::DefinedClass;
-      let _=self.ivars().send_event(Message::NewNote);
+      let _=self.ivars().proxy.send_event(Message::NewNote);
     }
     #[unsafe(method(defaultDatabase:))]
     fn default_database(&self,_sender:&objc2::runtime::AnyObject){
       use objc2::DefinedClass;
-      let _=self.ivars().send_event(Message::Database(DatabaseAction::Default));
+      let _=self.ivars().proxy.send_event(Message::Database(DatabaseAction::Default));
     }
     #[unsafe(method(openDatabase:))]
     fn open_database(&self,_sender:&objc2::runtime::AnyObject){
       use objc2::DefinedClass;
-      let _=self.ivars().send_event(Message::Database(DatabaseAction::Open));
+      let _=self.ivars().proxy.send_event(Message::Database(DatabaseAction::Open));
     }
     #[unsafe(method(exportMarkdown:))]
     fn export_markdown(&self,_sender:&objc2::runtime::AnyObject){
       use objc2::DefinedClass;
-      let _=self.ivars().send_event(Message::ExportMarkdown);
+      let _=self.ivars().proxy.send_event(Message::ExportMarkdown);
     }
     #[unsafe(method(importMarkdown:))]
     fn import_markdown(&self,_sender:&objc2::runtime::AnyObject){
       use objc2::DefinedClass;
-      let _=self.ivars().send_event(Message::ImportMarkdown);
+      let _=self.ivars().proxy.send_event(Message::ImportMarkdown);
     }
     #[unsafe(method(openBackup:))]
     fn open_backup(&self,_sender:&objc2::runtime::AnyObject){
       use objc2::DefinedClass;
-      let _=self.ivars().send_event(Message::Backup);
+      let _=self.ivars().proxy.send_event(Message::Backup);
     }
     #[unsafe(method(showAbout:))]
     fn show_about(&self,_sender:&objc2::runtime::AnyObject){
       use objc2::DefinedClass;
-      let _ = self.ivars().send_event(Message::About);
+      let _ = self.ivars().proxy.send_event(Message::About);
     }
     #[unsafe(method(openSettings:))]
     fn open_settings(&self,_sender:&objc2::runtime::AnyObject){
       use objc2::DefinedClass;
-      let _=self.ivars().send_event(Message::Settings);
+      let _=self.ivars().proxy.send_event(Message::Settings);
     }
  }
 );

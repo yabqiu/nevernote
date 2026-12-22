@@ -269,6 +269,21 @@
     #noteDates time {
       color: var(--ui-muted, #43526a);
     }
+    #state:empty { display: none; }
+    #bar:not([hidden]) + header { position: relative; }
+    #bar:not([hidden]) + header #state {
+      visibility: visible;
+      position: absolute;
+      right: 0;
+      top: calc(100% + 8px);
+      z-index: 2;
+      max-width: 85%;
+      overflow-wrap: anywhere;
+      background: var(--ui-paper, white);
+      padding: 3px 7px;
+      border-radius: 5px;
+      pointer-events: none;
+    }
     #state {
       margin-left: auto;
       font-size: 12px;
@@ -295,32 +310,34 @@
     nav button:hover {
       background: var(--ui-hover, #e7ebff);
     }
-    #sizeControl {
-      position: relative;
-      padding: 0;
+    #winActions #winHelp {width:62px}
+    #documentation {width:min(800px,95vw);padding:0;overflow:hidden}
+    #documentation[open] {display:grid;grid-template-columns:clamp(156px,28vw,220px) minmax(0,1fr);
+      grid-template-rows:minmax(0,1fr);height:min(470px,92vh)}
+    #documentation button {font-size:13px;white-space:normal}
+    #guideRail h2 {overflow-wrap:anywhere;margin:0 10px 22px;font-size:18px}
+    #guideContent p {margin:0 0 16px;font-size:14px;line-height:1.65;overflow-wrap:anywhere}
+    #guideContent section {overflow:auto}
+    #documentation code {background:var(--ui-rail,#f3f5fc);padding:1px 4px;border-radius:4px}
+    #linkDialog {width:min(420px,92vw)}
+    #linkDialog h2 {margin:0 0 18px}
+    #linkDialog label {display:grid;gap:6px;margin-bottom:14px;font-size:13px}
+    #linkDialog input {width:100%;min-width:0}
+    #linkDialog header {display:flex;justify-content:flex-end;gap:8px;margin-top:20px}
+    #unlink {margin-right:auto;color:var(--ui-strong,#454eaf)}
+    #bar button[aria-pressed="true"] {
+      background: var(--ui-hover, #e7ebff);
+      color: var(--ui-strong, #454eaf);
+      box-shadow: inset 0 0 0 1px var(--ui-accent, #5055ca);
     }
-    #sizeButton {
-      font: inherit;
-      background: transparent;
-      border: none;
-      padding: 4px 7px;
-      gap: 6px;
+    #size {
       font-variant-numeric: tabular-nums;
+      cursor: pointer;
     }
-    #sizeButton:hover,
-    #sizeButton[aria-expanded='true'],
+    #size:hover,
     .ink:hover,
     .ink:focus-within {
       background: var(--ui-hover, #e7ebff);
-    }
-    #sizePreview {
-      width: 100%;
-      height: 55px;
-      line-height: 55px;
-      white-space: nowrap;
-      text-align: center;
-      overflow: hidden;
-      text-overflow: ellipsis;
     }
     #tableTools {
       position: fixed;
@@ -435,35 +452,6 @@
       font-size: 13px;
       color: var(--ui-strong, #454eaf);
     }
-    #sizePopup {
-      box-sizing: border-box;
-      width: 230px;
-      flex-wrap: wrap;
-      justify-content: space-between;
-      position: absolute;
-      top: calc(100% + 8px);
-      left: 50%;
-      transform: translateX(-50%);
-      display: flex;
-      gap: 10px;
-      align-items: center;
-      padding: 12px 14px;
-      background: var(--ui-paper, white);
-      box-shadow: 0 5px 18px #24336226;
-      border: 1px solid var(--ui-line, #dce2ef);
-      border-radius: 10px;
-      z-index: 5;
-    }
-    #size {
-      width: 155px;
-      padding: 0;
-      margin: 0;
-      accent-color: var(--ui-accent, #5055ca);
-      cursor: pointer;
-    }
-    #sizePopup span:last-child {
-      font-size: 19px;
-    }
     .ink {
       position: relative;
       cursor: pointer;
@@ -504,7 +492,7 @@
       color: var(--ui-text, #242942);
       background: var(--ui-paper, #ffffff);
     }
-    b,
+    #list b,
     small {
       display: block;
       white-space: nowrap;
@@ -906,8 +894,13 @@
       background: var(--ui-hover, #eef1f8);
     }
     #clearSearch:hover { background: var(--ui-active, #dce2ff); color: var(--ui-strong, #343885); }
-    #winActions { display:flex; gap:8px; margin-bottom:10px; }
-    #winActions > * { min-width:0; flex:1; padding:4px; font-size:13px; }
+    body:has(#winActions:not([hidden])) {padding-top:36px}
+    #winActions {position:fixed;inset:0 0 auto;display:flex;align-items:center;height:36px;
+      background:var(--ui-rail,#f7f9fd);border-bottom:1px solid var(--ui-line,#dce2ef);padding:0 6px}
+    #winActions > * {width:82px; padding:4px; font-size:13px; background:transparent; border:0}
+    #winActions > :hover {background:var(--ui-hover,#e7ebff)}
+    #winFile {width:60px}
+    #winSettings {margin-left:auto}
     #listHeader { margin-top: 6px; gap: 4px; flex-wrap: nowrap; }
     #count { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     #newNote {
@@ -984,6 +977,7 @@
     #vaultDialog output, #securityPanel output, #syncPanel output {display:block; font-size:13px; margin:10px 0; overflow-wrap:anywhere}
     #vaultError {color:#b23742}
     #vaultDialog:not(.unlock) .unlockArt {display:none}
+    #vaultDialog #winHelp {position:absolute;right:16px;top:14px;width:72px;font-size:13px}
     #vaultDialog.unlock::backdrop {background:#f5f7fc}
     #vaultDialog.unlock[open] {
       --ink:var(--ui-accent,#5055ca);
@@ -1096,15 +1090,15 @@
       grid-template-columns: 192px minmax(0, 1fr);
       height: min(424px, 92vh);
     }
-    #prefRail {
+    :is(#prefRail, #guideRail) {
       padding: 24px 12px;
       background: var(--ui-rail, #f5f7fc);
       border-right: 1px solid var(--ui-line, #dce2ef);
       overflow: auto;
     }
     #preferences h2 { margin: 0 10px 22px; font-size: 21px; }
-    #prefTabs { display: grid; gap: 5px; }
-    #prefTabs button[role=tab] {
+    :is(#prefTabs, #guideTabs) { display: grid; gap: 5px; }
+    :is(#prefTabs, #guideTabs) button[role=tab] {
       display: flex;
       align-items: center;
       gap: 10px;
@@ -1113,14 +1107,14 @@
       border: none;
       background: transparent;
     }
-    #prefTabs svg { flex: none; }
-    #prefTabs button[role=tab]:hover { background: var(--ui-hover, #ecf0fb); }
-    #prefTabs button[aria-selected=true] {
+    :is(#prefTabs, #guideTabs) svg { flex: none; }
+    :is(#prefTabs, #guideTabs) button[role=tab]:hover { background: var(--ui-hover, #ecf0fb); }
+    :is(#prefTabs, #guideTabs) button[aria-selected=true] {
       background: var(--ui-active, #e2e8ff);
       color: var(--ui-strong, #454eaf);
       font-weight: 600;
     }
-    #prefContent {
+    :is(#prefContent, #guideContent) {
       position: relative;
       display: flex;
       flex-direction: column;
@@ -1128,11 +1122,11 @@
       padding: 24px 28px 18px;
       overflow: auto;
     }
-    #prefContent section { flex: 1; }
-    #prefContent h3 { font-size: 19px; margin: 0 32px 8px 0; }
+    :is(#prefContent, #guideContent) section { flex: 1; }
+    :is(#prefContent, #guideContent) h3 { font-size: 19px; margin: 0 32px 8px 0; }
     #prefContent p { color: var(--ui-muted, #616e89); margin: 0 0 20px; font-size: 13px; }
-    #prefContent #prefClose { position: absolute; right: 14px; top: 12px; }
-    #prefContent #prefClose:hover { background: var(--ui-hover, #ecf0fb); }
+    :is(#prefContent, #guideContent) :is(#prefClose, #guideClose) { position: absolute; right: 14px; top: 12px; }
+    :is(#prefContent, #guideContent) :is(#prefClose, #guideClose):hover { background: var(--ui-hover, #ecf0fb); }
     #preferences footer { border-top: 1px solid var(--ui-line, #edf0f6); padding-top: 14px; }
     #updatesDialog {width:min(460px,92vw);text-align:center}
     #aboutIcon {display:block;margin:0 auto 10px}
@@ -1184,7 +1178,7 @@
       font-size: 12px;
       color: var(--ui-muted, #656e83);
     }
-    #prefClose {
+    :is(#prefClose, #guideClose) {
       background: none;
       border: none;
       font-size: 20px !important;
@@ -1539,10 +1533,12 @@
     #modal:has(#diagramEditor) #fields {display:contents}
     #modal:has(#diagramEditor) h2 {margin:0;font-size:19px;letter-spacing:-.4px}
     #templatePicker {
-      display:flex; align-items:center; gap:10px; justify-self:end;
+      display:flex; align-items:center; flex-wrap:wrap; gap:8px 16px; justify-self:end;
       color:var(--diagram-muted);font-size:13px;font-weight:500;
     }
-    #fields #diagramTemplate {margin:0;padding:6px 10px;color:var(--ui-text,#242942)}
+    #fields #templatePicker label:not([hidden]) {display:flex;align-items:center;gap:8px;margin:0}
+    #fields #templatePicker select {width:auto;margin:0;padding:6px 10px;color:var(--ui-text,#242942)}
+    @media(max-width:800px) { #templatePicker {grid-column:1/-1;justify-self:start} }
     #diagramEditor {
       grid-column:1/-1;display:grid;grid-template-columns:minmax(0, 43fr) minmax(0,57fr);
       gap:14px; color:var(--diagram-muted);
@@ -1738,30 +1734,30 @@
     #defaultImportTags { width: 55%; min-width: 0; margin: 0; }
     @media (max-width: 740px) {
       #preferences[open] { grid-template-columns: 155px minmax(0, 1fr); height: min(440px, 94vh); }
-      #prefRail { padding-inline: 6px; }
-      #prefContent { padding: 22px 16px 14px; }
+      :is(#prefRail, #guideRail) { padding-inline: 6px; }
+      :is(#prefContent, #guideContent) { padding: 22px 16px 14px; }
       #theme { grid-template-columns: repeat(auto-fit, minmax(76px, 1fr)); }
       #preferences footer { flex-wrap: wrap; }
     }
     #theme label:has(:focus-visible) { outline: 2px dashed var(--ui-accent); outline-offset: 3px; }
   </style>
   <div id="syncToast" hidden role="status"><span id="syncLabel"></span><progress id="syncMeter" aria-label="Sync progress"></progress></div>
+  <div id="winActions" hidden>
+    <select id="winFile" aria-label="File">
+      <option value="">File</option>
+      <option value="new">New Note</option>
+      <option value="import">Import…</option>
+      <option value="export">Export…</option>
+      <hr>
+      <option value="backup">Backup…</option>
+      <hr>
+      <option value="open">Open Database…</option>
+      <option value="default">Open Default Database</option>
+      <option value="updates">Check for Updates…</option>
+    </select>
+    <button id="winSettings">Settings</button>
+  </div>
   <aside id="sidebar" hidden>
-    <div id="winActions" hidden>
-      <select id="winFile" aria-label="File">
-        <option value="">File</option>
-        <option value="new">New Note</option>
-        <option value="import">Import…</option>
-        <option value="export">Export…</option>
-        <hr>
-        <option value="backup">Backup…</option>
-        <hr>
-        <option value="open">Open Database…</option>
-        <option value="default">Open Default Database</option>
-        <option value="updates">Check for Updates…</option>
-      </select>
-      <button id="winSettings">Settings</button>
-    </div>
     <div id="searchBox">
     <input
       id="search"
@@ -1773,8 +1769,8 @@
       autocapitalize="off"
       autocorrect="off"
       spellcheck="false"
-      title="Search notes (⌘K / Ctrl+K)"
-      aria-keyshortcuts="Meta+k Control+k"
+      title="Search notes (⌘⇧F / Ctrl+Shift+F)"
+      aria-keyshortcuts="Meta+Shift+F Control+Shift+F"
       placeholder="Search notes"
     />
     <button id="clearSearch" title="Clear search" aria-label="Clear search">×</button>
@@ -1822,29 +1818,10 @@
           <option value="h2">H2</option>
           <option value="h3">H3</option>
         </select>
-        <button data-c="bold"><strong style="font: bold 14px system-ui">B</strong></button
-        ><button data-c="italic"><i>I</i></button><button data-c="underline"><u>U</u></button>
-        <div id="sizeControl">
-          <button id="sizeButton" title="Font size" aria-expanded="false" aria-controls="sizePopup">
-            <span id="sizeLabel">17 px</span
-            ><svg class="chevron" viewBox="0 0 12 12" aria-hidden="true">
-              <path d="m2 4 4 4 4-4" />
-            </svg>
-          </button>
-          <div hidden id="sizePopup">
-            <div id="sizePreview" aria-hidden="true">Aa</div>
-            <span aria-hidden="true">A</span
-            ><input
-              type="range"
-              min="10"
-              max="48"
-              step="1"
-              value="17"
-              id="size"
-              aria-label="Font size"
-            /><span aria-hidden="true">A</span>
-          </div>
-        </div>
+        <button data-c="bold" aria-label="Bold" aria-pressed="false"><strong style="font: bold 14px system-ui">B</strong></button
+        ><button data-c="italic" aria-label="Italic" aria-pressed="false"><i>I</i></button><button data-c="underline" aria-label="Underline" aria-pressed="false"><u>U</u></button>
+        <button data-c="strikeThrough" aria-label="Strikethrough" aria-pressed="false"><s>S</s></button>
+        <select id="size" title="Font size" aria-label="Font size"></select>
         <label class="ink" title="Text color" style="--ink: #242942"
           ><svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M4 21 12 3l8 18M7 15h10" stroke-width="2.4" /></svg
@@ -1884,6 +1861,11 @@
             <option value="ol">Numbered list</option>
           </select></span
         >
+        <button id="webLink" aria-label="Insert or edit link" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.8 1.8M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.8-1.8"/>
+          </svg>
+        </button>
         <span class="tablePickerGroup">
           <button id="table" aria-controls="tablePicker" aria-expanded="false" title="Table" aria-label="Table">
             <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -1924,7 +1906,7 @@
           <span>Created <time id="createdAt"></time></span>
           <span>Last modified <time id="modifiedAt"></time></span>
         </div>
-        <span id="state">Loading…</span>
+        <span id="state" role="status"></span>
       </header>
     </div>
     <div id="titleRow">
@@ -2384,6 +2366,75 @@
     </div>
     <p id="exportReport" role="status"></p>
     <header><button id="cancelExport">Cancel</button><button id="startExport" class="primary" disabled>Export</button></header>
+  </dialog>
+  <dialog id="documentation" aria-label="Nevernote Documentation">
+    <div id="guideRail">
+      <h2>Documentation</h2>
+      <div id="guideTabs" role="tablist" aria-label="Help topics" aria-orientation="vertical">
+        <button id="guideTab0" role="tab" aria-controls="guidePanel0" aria-selected="true" tabindex="0">Getting started</button>
+        <button id="guideTab1" role="tab" aria-controls="guidePanel1" aria-selected="false" tabindex="-1">Search and tags</button>
+        <button id="guideTab2" role="tab" aria-controls="guidePanel2" aria-selected="false" tabindex="-1">Formatting and links</button>
+        <button id="guideTab3" role="tab" aria-controls="guidePanel3" aria-selected="false" tabindex="-1">Code and media</button>
+        <button id="guideTab4" role="tab" aria-controls="guidePanel4" aria-selected="false" tabindex="-1">Import and export</button>
+        <button id="guideTab5" role="tab" aria-controls="guidePanel5" aria-selected="false" tabindex="-1">Encrypted sync</button>
+        <button id="guideTab6" role="tab" aria-controls="guidePanel6" aria-selected="false" tabindex="-1">Backups and recovery</button>
+      </div>
+    </div>
+    <div id="guideContent">
+      <button id="guideClose" aria-label="Close documentation">×</button>
+      <section id="guidePanel0" role="tabpanel" aria-labelledby="guideTab0" tabindex="0">
+        <h3>Getting started</h3>
+        <p>Use Cmd on macOS and Ctrl on Windows for the shortcuts below.</p>
+        <p>Choose <b>File → New Note</b> (Cmd/Ctrl+N), enter a title and start writing. Changes save automatically. Add tags at the bottom of the note.</p>
+        <p>Double-click a note in the sidebar to open it in a separate window. In the main window, use <b>View → Notes Overview</b> to return home. To recover a deleted note, open Trash and choose Restore.</p>
+      </section>
+      <section id="guidePanel1" role="tabpanel" aria-labelledby="guideTab1" tabindex="0" hidden>
+        <h3>Search and tags</h3>
+        <p>Press <b>Cmd/Ctrl+Shift+F</b> to search titles, text and tags. Use <b>Cmd/Ctrl+F</b> to find text in the current note.</p>
+        <p><code>Java Spring</code> matches both words. Use <code>"Spring Boot"</code> for an exact phrase or <code>title:Java</code> to search titles only.</p>
+        <p><code>#Java #Spring</code> requires both tags. Try <code>#Java lambda</code> to search within notes tagged Java.</p>
+      </section>
+      <section id="guidePanel2" role="tabpanel" aria-labelledby="guideTab2" tabindex="0" hidden>
+        <h3>Formatting and links</h3>
+        <p>Click in the note body to show the formatting bar. Select text and use <b>Format</b> or press Cmd/Ctrl+B for bold, Cmd/Ctrl+I for italic or Cmd/Ctrl+U for underline.</p>
+        <p>Use Cmd/Ctrl+K to add or edit a web link. Choose <b>Insert → Link to Note…</b> to connect two notes.</p>
+        <p>Press Shift+Enter for a line break inside a paragraph. Type <code>/</code> at the start of a line for insert commands. Press Esc to keep the slash.</p>
+      </section>
+      <section id="guidePanel3" role="tabpanel" aria-labelledby="guideTab3" tabindex="0" hidden>
+        <h3>Code, diagrams and images</h3>
+        <p>Wrap inline code in single backticks. For longer snippets, choose <b>Insert → Code Block…</b> and select a language for highlighting.</p>
+        <p>Choose <b>Insert → Mermaid Diagram…</b>, pick a template and edit its source beside the offline preview. For flowcharts, use Direction to change the layout. Double-click the diagram to edit it again.</p>
+        <p>Paste an image or choose <b>Insert → Image…</b>. Click an image or diagram to resize it, change text wrapping or toggle its border.</p>
+      </section>
+      <section id="guidePanel4" role="tabpanel" aria-labelledby="guideTab4" tabindex="0" hidden>
+        <h3>Import and export</h3>
+        <p>Choose <b>File → Import…</b> or drop Markdown files onto the sidebar. Keep referenced images and attachments in their original folders during import. Set default tags in Settings → Import.</p>
+        <p>Choose <b>File → Export…</b> for the current note, search results or all notes. Select Markdown, HTML or PDF, choose a folder and click Export. Exported files are unencrypted.</p>
+      </section>
+      <section id="guidePanel5" role="tabpanel" aria-labelledby="guideTab5" tabindex="0" hidden>
+        <h3>Encrypted sync</h3>
+        <p>In <b>Settings → Sync</b>, select AWS S3 or Cloudflare R2. Enter your credentials and a dedicated path such as <code>s3://bucket/notes</code> or <code>r2://bucket/notes</code>. R2 also needs your Account ID.</p>
+        <p>Run <b>Test Connection</b> before choosing <b>Sync now</b>. Set Auto sync for periodic updates. Conflicting edits are kept as separate notes.</p>
+        <p>On a new computer, configure the same provider and path, then choose the restore option for that provider.</p>
+      </section>
+      <section id="guidePanel6" role="tabpanel" aria-labelledby="guideTab6" tabindex="0" hidden>
+        <h3>Backups and recovery</h3>
+        <p>Open <b>File → Backup…</b> to make a full local backup. To schedule backups, choose a directory, frequency and number of copies to keep, then enable Automatic backup.</p>
+        <p>Unencrypted backups can be read without a password. Store them in a private location. Keep your recovery key separate from your encrypted backups in case you forget your master password.</p>
+      </section>
+    </div>
+  </dialog>
+  <dialog id="linkDialog" aria-labelledby="linkHeading">
+    <form id="linkForm">
+      <h2 id="linkHeading">Insert link</h2>
+      <label>Text to display<input id="linkText" placeholder="Use URL" autocomplete="off"></label>
+      <label>URL<input id="linkUrl" required placeholder="https://example.com" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+      <header>
+        <button type="button" id="unlink">Remove link</button>
+        <button type="button" id="linkCancel">Cancel</button>
+        <button class="primary" id="linkApply">Insert</button>
+      </header>
+    </form>
   </dialog>
   <dialog id="modal">
     <h2 id="label"></h2>

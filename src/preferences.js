@@ -53,25 +53,9 @@ export function preferences(send, render, sync) {
     status.textContent = 'Saving…';
     send('setPreferences', { prefs });
   }
-  const tabs = Array.from($('prefTabs').children);
-  function activate(tab) {
-    for (const item of tabs) {
-      item.tabIndex = item === tab ? 0 : -1;
-      item.setAttribute('aria-selected', String(item === tab));
-      $(item.getAttribute('aria-controls')).hidden = item !== tab;
-    }
-    $('prefContent').scrollTop = 0;
-    tab.focus();
-  }
-  tabs.forEach((tab, index) => {
-    tab.onclick = () => activate(tab);
-    tab.onkeydown = e => {
-      const next = { ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: tabs.length - 1 }[e.key];
-      if (next === undefined) return;
-      e.preventDefault();
-      activate(tabs[(next + tabs.length) % tabs.length]);
-    };
-  });
+  const tabs = setupTabs('prefTabs', 'prefContent');
+  setupTabs('guideTabs', 'guideContent');
+  $('guideClose').onclick = () => $('documentation').close();
   window.openSettings = () => {
     if (document.body.inert || document.querySelector('dialog[open]')) return;
     $('blocks').hidden = true;
@@ -90,7 +74,6 @@ export function preferences(send, render, sync) {
     $('edit').style.setProperty('--editor-size', size + 'px');
     if (!getSelection().anchorNode || !$('edit').contains(getSelection().anchorNode)) {
       $('size').value = size;
-      $('sizeLabel').textContent = size + ' px';
     }
   }
   panel.onchange = e => { if (!e.target.closest('#securityPanel,#syncPanel')) save(); };
@@ -114,4 +97,27 @@ export function preferences(send, render, sync) {
       else status.textContent = 'Saved locally';
     },
   };
+}
+
+function setupTabs(tabList, content) {
+  const tabs = Array.from($(tabList).children);
+  function activate(tab) {
+    for (const item of tabs) {
+      item.tabIndex = item === tab ? 0 : -1;
+      item.setAttribute('aria-selected', String(item === tab));
+      $(item.getAttribute('aria-controls')).hidden = item !== tab;
+    }
+    $(content).scrollTop = 0;
+    tab.focus();
+  }
+  tabs.forEach((tab, index) => {
+    tab.onclick = () => activate(tab);
+    tab.onkeydown = e => {
+      const next = { ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: tabs.length - 1 }[e.key];
+      if (next === undefined) return;
+      e.preventDefault();
+      activate(tabs[(next + tabs.length) % tabs.length]);
+    };
+  });
+  return tabs;
 }

@@ -174,7 +174,17 @@ export function diagramDialog(chart, dialog, apply) {
     ok = document.getElementById('ok');
   dialog(
     chart ? 'Edit Mermaid diagram' : 'Mermaid diagram',
-    `<label id="templatePicker">Template <select id="diagramTemplate"></select></label>
+    `<div id="templatePicker">
+      <label>Template <select id="diagramTemplate"></select></label>
+      <label>Direction
+        <select id="diagramDirection">
+          <option value="TD">↓ Top to bottom</option>
+          <option value="LR">→ Left to right</option>
+          <option value="RL">← Right to left</option>
+          <option value="BT">↑ Bottom to top</option>
+        </select>
+      </label>
+    </div>
     <div id="diagramEditor">
       <section>
         <div class="diagramBar"><label for="steps">Mermaid source</label></div>
@@ -229,6 +239,19 @@ export function diagramDialog(chart, dialog, apply) {
   plus.onclick = () => setZoom(zoom + 25);
   fit.onclick = () => setZoom(100);
   const picker = document.getElementById('diagramTemplate');
+  const direction = document.getElementById('diagramDirection');
+  // Only edit the root declaration, leaving comments and subgraph directions intact.
+  function flowHeader() {
+    return /^\s*(?:---[ \t]*\n[\s\S]*?\n---\s*)?(?:%%[^\n]*\n\s*)*(?:flowchart|graph)\b(?:[ \t]+(TD|TB|BT|LR|RL)\b)?/i.exec(field.value);
+  }
+  direction.onchange = () => {
+    const header = flowHeader();
+    if (!header) return;
+    const end = header[0].length;
+    const old = header[1] || '';
+    field.setRangeText((old ? '' : ' ') + direction.value, end - old.length, end, 'preserve');
+    update(0);
+  };
   const drafts = new Map(Object.entries(templates));
   let active = chart ? 'Current diagram' : 'Flowchart';
   if (chart) {
@@ -249,6 +272,10 @@ export function diagramDialog(chart, dialog, apply) {
   function update(delay) {
     const version = ++revision,
       source = field.value;
+    const header = flowHeader();
+    direction.parentElement.hidden = !header;
+    const current = header?.[1]?.toUpperCase();
+    direction.value = !current || current === 'TB' ? 'TD' : current;
     const count = source.split('\n').length;
     if (lines.dataset.count !== String(count)) {
       lines.dataset.count = count;

@@ -5,7 +5,7 @@ const { chromium } = require('playwright'),
   const b = await chromium.launch({ channel: 'chrome' });
   try {
     const p = await b.newPage();
-    await p.evaluate(() => { window.appVersion = '0.5.7'; window.buildTime = '2026-12-21 12:00:00 CST'; });
+    await p.evaluate(() => { window.appVersion = '0.0.7'; window.buildTime = '2026-12-21 12:00:00 CST'; });
     p.setDefaultTimeout(3000);
     p.on('pageerror', console.error);
     await p.evaluate(
@@ -14,6 +14,7 @@ const { chromium } = require('playwright'),
           notes: {},
           postMessage(m) {
             const v = JSON.parse(m);
+            if (v.op === 'editorMenuState') { window.menuState = v.state; return; }
             window.last = v;
             if (['preferences', 'setPreferences'].includes(v.op)) {
               if (v.prefs) this.prefs = v.prefs;
@@ -88,11 +89,12 @@ const { chromium } = require('playwright'),
               queueMicrotask(() => receive({ op: 'search', data: { query: v.query, matches } }));
               return;
             }
-            queueMicrotask(() => receive({ data: v.op === 'load' ? {} : null }));
+            queueMicrotask(() => receive({ op: v.op, data: v.op === 'load' ? {} : null }));
           },
         }),
     );
     await p.context().setOffline(true);
+    await p.evaluate(() => window.nativeEditorMenu = true);
     if (process.env.NEVERNOTE_WINDOWS_UI) await p.evaluate(() => window.nevernoteWindows = true);
     p.setDefaultTimeout(6000);
     await p.setContent(
@@ -112,12 +114,30 @@ const { chromium } = require('playwright'),
       await p.click('#prefClose');
     } else assert(await p.isHidden('#winActions'));
     await p.evaluate(()=>{document.body.inert=true;receive({op:'vaultLocked',error:'Enter your master password.'})});
+    const waitForWorkspaceMenus = ready => p.waitForFunction(expected => {
+      if (!window.nevernoteWindows) return window.menuState?.ready === expected;
+      return ['#winSettings', '#winView', ...['new','import','export','backup']
+        .map(key => '#winFile option[value="' + key + '"]')]
+        .every(selector => document.querySelector(selector).disabled === !expected);
+    }, ready);
+    await waitForWorkspaceMenus(false);
+    await p.fill('#vaultOld','partial');
+    await p.waitForFunction(() => window.nevernoteWindows
+      ? document.querySelector('#vaultDialog #winHelp:enabled') : window.menuState.help);
+    if (process.env.NEVERNOTE_WINDOWS_UI) await p.selectOption('#winHelp', 'documentation');
+    else await p.evaluate(() => editorCommand('documentation'));
+    await p.waitForSelector('#documentation');
+    await p.click('#guideClose');
+    await p.waitForFunction(() => document.activeElement.id === 'vaultOld');
+    assert.equal(await p.inputValue('#vaultOld'), 'partial');
     await p.click('#useRecovery');
+    await waitForWorkspaceMenus(false);
     assert(await p.isVisible('#vaultKey'));
     await p.click('#useRecovery');
     await p.fill('#vaultOld','test master password');
     await p.evaluate(()=>receive({op:'vaultUnlock',security:{encrypted:true}}));
     await p.waitForSelector('#vaultDialog',{state:'hidden'});
+    await waitForWorkspaceMenus(true);
     assert.equal(await p.inputValue('#vaultOld'),'');
     assert(await p.isVisible('#overview'));
     assert(await p.isHidden('#notePane'));
@@ -156,6 +176,21 @@ const { chromium } = require('playwright'),
     assert(await p.isHidden('#bar'));
     assert(await p.isVisible('#noteDates'));
     assert.equal(await p.locator('#del').count(), 0);
+    assert(await p.isHidden('#state'));
+    await p.click('#edit');
+    await p.evaluate(() => {
+      const post = window.ipc.postMessage;
+      window.ipc.postMessage = () => {};
+      document.querySelector('#edit').dispatchEvent(new Event('input'));
+      window.ipc.postMessage = post;
+    });
+    await p.waitForSelector('#state');
+    assert.equal(await p.innerText('#state'), 'Saving…');
+    await p.evaluate(() => receive({op:'save',error:'Save failed'}));
+    assert.equal(await p.innerText('#state'), 'Save failed');
+    await p.evaluate(() => receive({op:'save'}));
+    assert(await p.isHidden('#state'));
+    await p.click('#title');
     const titleTop = (await p.locator('#title').boundingBox()).y;
     for (const target of ['#title', '#tags', '#search']) {
       await p.click('#edit');
@@ -166,7 +201,7 @@ const { chromium } = require('playwright'),
       await p.click(target);
       await p.waitForSelector('#bar', { state: 'hidden' });
       assert(await p.isVisible('#noteDates'));
-      assert(await p.isVisible('#state'));
+      assert(await p.isHidden('#state'));
       assert.equal((await p.locator('#title').boundingBox()).y, titleTop);
     }
     for (const selector of ['#title', '#tags', '#search', '#edit']) {
@@ -728,7 +763,7 @@ const { chromium } = require('playwright'),
     await p.keyboard.type('Review');
     await p.check('#edit input');
     await p.click('#plus');
-    await p.click('text=Link to note');
+    await p.click('#choices button:has-text("Link to note")');
     await p.click('#ok');
     await p.click('#edit a');
     assert.notEqual(await p.inputValue('#title'), 'Wiki');
@@ -745,6 +780,38 @@ const { chromium } = require('playwright'),
           ),
       );
     }
+    await p.evaluate(() => window.createNote());
+    await p.click('#edit');
+    await p.keyboard.type('Run `a < b && c` now');
+    assert.equal(await p.innerText('#edit code'), 'a < b && c');
+    assert.equal((await p.innerText('#edit')).replaceAll('\u00a0',' ').replaceAll('\u200b',''), 'Run a < b && c now');
+    assert.equal(await p.evaluate(() => getSelection().anchorNode.parentElement.closest('code') === null), true);
+    await p.keyboard.type(' `next`');
+    assert.equal(await p.locator('#edit code').count(), 2);
+    await p.evaluate(() => document.execCommand('undo'));
+    assert((await p.innerText('#edit')).includes('`next`'));
+    await p.evaluate(() => window.createNote());
+    await p.click('#edit');
+    await p.keyboard.type('``` js');
+    await p.keyboard.press('Shift+Enter');
+    await p.keyboard.type('  const s = `hello`;');
+    assert.equal(await p.locator('#edit code').count(), 0);
+    await p.keyboard.press('Shift+Enter');
+    await p.keyboard.type('```');
+    await p.keyboard.press('Enter');
+    await p.waitForSelector('#edit pre .hljs-keyword');
+    assert.equal(await p.textContent('#edit pre'), '  const s = `hello`;');
+    await p.keyboard.type('After');
+    assert.equal(await p.textContent('#edit pre'), '  const s = `hello`;');
+    assert((await p.innerText('#edit')).endsWith('After'));
+    await p.evaluate(() => {
+      const edit = document.querySelector('#edit');
+      edit.innerHTML = '<p>Before</p><p><span>```python</span><br>print(42)<br>```</p><p>After</p>';
+      getSelection().collapse(edit.children[1].lastChild, 3);
+    });
+    await p.click('#title');
+    assert.equal(await p.textContent('#edit pre'), 'print(42)');
+    assert.deepEqual(await p.locator('#edit p').allTextContents(), ['Before', 'After']);
     await p.evaluate(() => window.createNote());
     await p.click('#edit');
     await p.keyboard.type('```java');
@@ -830,6 +897,141 @@ const { chromium } = require('playwright'),
       assert.equal(await p.locator('#edit li').count(), type ? 1 : 0);
       if (type) assert.equal(await p.innerText('#edit ' + type + ' li'), 'Item');
     }
+    const checkFormats = async expected => {
+      await p.waitForFunction(values => [...document.querySelectorAll('#bar [data-c]')]
+        .every((btn,i) => btn.getAttribute('aria-pressed') === String(values[i])), expected);
+    };
+    await p.evaluate(() => {
+      const edit = document.querySelector('#edit');
+      edit.innerHTML = '<p><strong>Bold<u><s><em>All</em></s></u></strong>Plain</p>';
+      getSelection().selectAllChildren(edit.querySelector('strong'));
+    });
+    await checkFormats([true,false,false,false]);
+    await p.evaluate(() => getSelection().selectAllChildren(document.querySelector('#edit em')));
+    await checkFormats([true,true,true,true]);
+    await p.evaluate(() => getSelection().selectAllChildren(document.querySelector('#edit p')));
+    await checkFormats([false,false,false,false]);
+    await p.evaluate(() => getSelection().collapse(document.querySelector('#edit em').firstChild,1));
+    await checkFormats([true,true,true,true]);
+    await p.click('#bar [data-c="bold"]');
+    await checkFormats([false,true,true,true]);
+    const mod = process.env.NEVERNOTE_WINDOWS_UI ? 'Control' : 'Meta';
+    await p.evaluate(() => {
+      const edit = document.querySelector('#edit');
+      edit.focus();
+      edit.innerHTML = '<p>Shortcut</p>';
+      getSelection().selectAllChildren(edit.firstChild);
+    });
+    await checkFormats([false,false,false,false]);
+    for (const [key, states] of [['b',[true,false,false]], ['i',[true,true,false]],
+      ['u',[true,true,true]], ['b',[false,true,true]], ['i',[false,false,true]], ['u',[false,false,false]]]) {
+      await p.keyboard.press(mod + '+' + key);
+      assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('#bar [data-c]')].map(b => b.getAttribute('aria-pressed') === 'true')), [...states,false], key + ' ' + await p.innerHTML('#edit'));
+      assert.equal(await p.evaluate(() => getSelection().toString()), 'Shortcut');
+    }
+    await p.keyboard.press(mod + '+Shift+x');
+    await checkFormats([false,false,false,true]);
+    await p.click('#bar [data-c="strikeThrough"]');
+    await checkFormats([false,false,false,false]);
+    assert.equal(await p.evaluate(() => getSelection().toString()), 'Shortcut');
+    await p.click('#bar [data-c="strikeThrough"]');
+    await checkFormats([false,false,false,true]);
+    await p.keyboard.press(mod + '+Shift+x');
+    await checkFormats([false,false,false,false]);
+    await p.keyboard.press(mod + '+Alt+2');
+    assert.equal(await p.innerText('#edit h2'), 'Shortcut');
+    await p.keyboard.press(mod + '+Alt+0');
+    assert.equal(await p.innerText('#edit p'), 'Shortcut');
+    for (const [key, tag] of [['7','ol'], ['8','ul']]) {
+      await p.keyboard.press(mod + '+Shift+' + key);
+      assert.equal(await p.innerText('#edit ' + tag + ' li'), 'Shortcut');
+      await p.keyboard.press(mod + '+Shift+' + key);
+    }
+    await p.evaluate(() => {
+      const el = document.querySelector('#edit');
+      el.innerHTML = '<p>See <b>Example</b> here</p>';
+      getSelection().selectAllChildren(el.querySelector('b'));
+    });
+    await p.keyboard.press(mod + '+k');
+    assert.equal(await p.inputValue('#linkText'), 'Example');
+    await p.fill('#linkUrl','javascript:alert(1)');
+    await p.click('#linkApply');
+    assert(await p.isVisible('#linkDialog'));
+    await p.fill('#linkUrl','example.com/docs');
+    await p.keyboard.press('Enter');
+    assert.equal(await p.getAttribute('#edit a','href'),'https://example.com/docs');
+    const insideLink = async () => {
+      await p.evaluate(() => {
+        const a = document.querySelector('#edit a');
+        getSelection().collapse(document.createTreeWalker(a, NodeFilter.SHOW_TEXT).nextNode(), 2);
+      });
+      await p.waitForSelector('#webLink[aria-pressed=true]');
+    };
+    await insideLink();
+    await p.click('#webLink');
+    assert.equal(await p.inputValue('#linkUrl'),'https://example.com/docs');
+    await p.fill('#linkUrl','https://example.org/new');
+    await p.click('#linkApply');
+    assert.equal(await p.getAttribute('#edit a','href'),'https://example.org/new');
+    assert.equal(await p.innerText('#edit b'), 'Example');
+    await insideLink();
+    await p.keyboard.press(mod + '+k');
+    await p.fill('#linkText','New text');
+    await p.click('#linkApply');
+    assert.equal(await p.innerText('#edit a'),'New text');
+    await insideLink();
+    await p.keyboard.press(mod + '+k');
+    await p.click('#unlink');
+    assert.equal(await p.locator('#edit a').count(),0);
+    assert.equal((await p.innerText('#edit')).replaceAll('\u00a0',' '),'See New text here');
+    const winMenu = !!process.env.NEVERNOTE_WINDOWS_UI;
+    async function command(menu, key) {
+      if (winMenu) {
+        await p.focus('#win' + menu);
+        await p.selectOption('#win' + menu, key);
+      } else await p.evaluate(k => editorCommand(k), key);
+    }
+    await p.click('#title');
+    await p.waitForFunction(() => window.nevernoteWindows ? document.getElementById('winFormat').disabled : !window.menuState.editing);
+    await p.evaluate(() => {
+      const edit = document.getElementById('edit');
+      edit.focus();
+      edit.innerHTML = '<p>Menu text</p>';
+      const text = edit.firstChild.firstChild;
+      getSelection().setBaseAndExtent(text, 0, text, 4);
+    });
+    await p.waitForFunction(() => window.nevernoteWindows ? !document.getElementById('winFormat').disabled : window.menuState.editing);
+    await command('Format','bold');
+    await checkFormats([true,false,false,false]);
+    await p.waitForFunction(() => window.nevernoteWindows ? document.querySelector('#winFormat option[value=bold]').text.startsWith('✓') : window.menuState.checked.includes('bold'));
+    await command('Format','size24');
+    assert.equal(await p.inputValue('#size'),'24');
+    assert.equal(await p.evaluate(() => getSelection().toString()),'Menu');
+    await command('Format','clear');
+    await checkFormats([false,false,false,false]);
+    await command('View','toolbar');
+    assert(await p.isHidden('#bar'));
+    await command('Insert','table');
+    await p.waitForSelector('#rows');
+    await p.click('#cancel');
+    await p.focus('#edit');
+    await command('View','toolbar');
+    await p.waitForSelector('#bar');
+    await command('View','sidebar');
+    assert(await p.isHidden('#sidebar'));
+    await command('View','search');
+    assert(await p.isVisible('#sidebar'));
+    assert(await p.evaluate(() => document.activeElement.id === 'search'));
+    await command('Help','documentation');
+    await p.waitForSelector('#documentation');
+    await p.click('#guideTabs button:has-text("Search and tags")');
+    assert(await p.isVisible('#documentation code:has-text("#Java #Spring")'));
+    assert(await p.isHidden('#guidePanel0'));
+    await p.keyboard.press('ArrowDown');
+    assert(await p.isVisible('#guidePanel2'));
+    assert.equal(await p.locator('#guideContent section:visible').count(), 1);
+    await p.click('#guideClose');
+    assert(await p.isHidden('#documentation'));
     await p.fill('#edit', 'Small Large');
     await p.evaluate(() => {
       const n = document
@@ -838,9 +1040,8 @@ const { chromium } = require('playwright'),
       getSelection().setBaseAndExtent(n, 6, n, 11);
     });
     await p.waitForTimeout(50);
-    for (const px of ['25', '19']) {
-      await p.click('#sizeButton');
-      await p.fill('#size', px);
+    for (const px of ['24', '19']) {
+      await p.selectOption('#size', px);
       assert.equal(await p.innerText('#edit'), 'Small Large');
       assert.equal(await p.evaluate(() => getSelection().toString()), 'Large');
       assert.equal(
@@ -874,21 +1075,38 @@ const { chromium } = require('playwright'),
       }
     });
     assert.deepEqual(styles, ['rgb(171, 18, 52)', 'rgb(255, 232, 144)']);
-    await p.waitForFunction(() => document.querySelector('#sizeLabel').textContent === '19 px');
+    await p.waitForFunction(() => document.querySelector('#size').value === '19');
     await p.evaluate(() =>
       getSelection().collapse(
         document.createTreeWalker(document.querySelector('#edit'), NodeFilter.SHOW_TEXT).nextNode(),
         2,
       ),
     );
-    await p.waitForFunction(() => document.querySelector('#sizeLabel').textContent === '17 px');
-    await p.click('#sizeButton');
-    await p.fill('#size', '22');
+    await p.waitForFunction(() => document.querySelector('#size').value === '17');
+    await p.selectOption('#size', '22');
     await p.keyboard.type('abc');
     assert.equal(
       await p.evaluate(() => getComputedStyle(getSelection().anchorNode.parentElement).fontSize),
       '22px',
     );
+    await p.evaluate(() => {
+      const edit = document.querySelector('#edit');
+      edit.innerHTML = '<p>Left <strong style="font-size:24px">Big</strong> Small Right</p>';
+      const bold = edit.querySelector('strong');
+      getSelection().setBaseAndExtent(bold.firstChild, 0, bold.nextSibling, 6);
+    });
+    await p.waitForFunction(() => document.querySelector('#size').selectedIndex === -1);
+    await p.focus('#size');
+    await p.selectOption('#size', '17');
+    assert.equal(await p.evaluate(() => getSelection().toString()), 'Big Small');
+    assert.equal(await p.locator('#edit strong').evaluate(el => getComputedStyle(el.firstChild.parentElement).fontSize), '17px');
+    await p.selectOption('#size', '28');
+    assert.deepEqual(await p.evaluate(() => {
+      const nodes = document.createTreeWalker(document.querySelector('#edit'), NodeFilter.SHOW_TEXT);
+      const sizes = [];
+      while (nodes.nextNode()) sizes.push(...Array(nodes.currentNode.length).fill(getComputedStyle(nodes.currentNode.parentElement).fontSize));
+      return [...new Set(sizes.slice(0,5)), ...new Set(sizes.slice(5,14)), ...new Set(sizes.slice(14))];
+    }), ['17px','28px','17px']);
     assert.equal(await p.locator('#preferencesButton, #sidebarToggle').count(), 0);
     await p.keyboard.press('Meta+,');
     await p.waitForSelector('#preferences');
@@ -922,7 +1140,7 @@ const { chromium } = require('playwright'),
     await p.click('#prefClose');
     await p.evaluate(()=>window.openAbout());
     assert.equal(await p.textContent('#updatesTitle'),'Nevernote');
-    assert.equal(await p.textContent('#aboutVersion'),'0.5.7');
+    assert.equal(await p.textContent('#aboutVersion'),'0.0.7');
     assert.match(await p.textContent('#aboutBuild'),/Built 2026-12-21/);
     assert(await p.isHidden('#downloadUpdate'));
     assert.equal(await p.textContent('#updateStatus'),'');
@@ -930,9 +1148,9 @@ const { chromium } = require('playwright'),
     assert(await p.isHidden('#preferences'));
     assert(await p.isVisible('#updatesDialog'));
     assert.equal(await p.evaluate(()=>window.last.op),'checkUpdate');
-    await p.evaluate(()=>receive({op:'updateResult',data:{newer:true,tag:'0.5.8',latest:'0.5.8',digest:'abc'}}));
+    await p.evaluate(()=>receive({op:'updateResult',data:{newer:true,tag:'0.0.8',latest:'0.0.8',digest:'abc'}}));
     await p.click('#downloadUpdate');
-    assert.equal(await p.evaluate(()=>window.last.tag),'0.5.8');
+    assert.equal(await p.evaluate(()=>window.last.tag),'0.0.8');
     await p.evaluate(()=>receive({op:'updateResult',data:{cancelled:true}}));
     assert(await p.isEnabled('#downloadUpdate'));
     await p.click('#downloadUpdate');
@@ -941,7 +1159,7 @@ const { chromium } = require('playwright'),
     assert.match(await p.textContent('#updateStatus'),/Verified Nevernote-test.zip in .Downloads/);
     assert(await p.isHidden('#downloadUpdate'));
     await p.click('#checkUpdate');
-    await p.evaluate(()=>receive({op:'updateResult',data:{latest:'0.5.7',newer:false}}));
+    await p.evaluate(()=>receive({op:'updateResult',data:{latest:'0.0.7',newer:false}}));
     assert(await p.isHidden('#downloadUpdate'));
     assert.match(await p.textContent('#updateStatus'),/up to date/);
     await p.click('#closeUpdates');
@@ -1323,8 +1541,18 @@ const { chromium } = require('playwright'),
     await p.click('#edit');
     await p.click('#flow');
     assert.equal(await p.inputValue('#diagramTemplate'),'Flowchart');
+    const initialFlow = await p.inputValue('#steps');
+    for (const dir of ['LR','RL','BT','TD']) {
+      await p.selectOption('#diagramDirection',dir);
+      await p.waitForSelector('#ok:enabled');
+      assert.equal(await p.inputValue('#steps'), initialFlow.replace('flowchart TD','flowchart '+dir));
+    }
+    await p.fill('#steps','%% example\ngraph LR; A --> B');
+    assert.equal(await p.inputValue('#diagramDirection'),'LR');
+    await p.fill('#steps',initialFlow);
     for (const name of ['Simple flowchart','Sequence diagram','Class diagram','State diagram','ER diagram','Gantt chart','Pie chart','Flowchart']) {
       await p.selectOption('#diagramTemplate',name);
+      assert.equal(await p.isVisible('#diagramDirection'), /flowchart/i.test(name));
       await p.waitForSelector('#diagramPreview img');
       assert(await p.isEnabled('#ok'), name);
       assert.equal(await p.innerText('#zoomFit'),'Fit');
@@ -1443,7 +1671,7 @@ const { chromium } = require('playwright'),
       assert(await p.isVisible('#sidebar'));
       assert(await p.evaluate(() => document.activeElement.id === 'edit'));
     }
-    for (const key of ['Meta+k', 'Control+k']) {
+    for (const key of ['Meta+Shift+f', 'Control+Shift+f']) {
       await p.click('#title');
       const width = (await p.locator('#edit').boundingBox()).width;
       await p.keyboard.press('Meta+Backslash');
@@ -1452,7 +1680,9 @@ const { chromium } = require('playwright'),
       await p.keyboard.press('Meta+Backslash');
       assert(await p.isVisible('#sidebar'));
       await p.keyboard.press('Meta+Backslash');
+      if (key.startsWith('Meta')) await p.focus('#edit');
       await p.keyboard.press(key);
+      assert(await p.isHidden('#linkDialog'));
       assert(await p.evaluate(() => document.activeElement.id === 'search'));
     }
     await p.evaluate(() => window.createNote());

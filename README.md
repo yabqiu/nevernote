@@ -52,9 +52,9 @@ To build from source, use PowerShell 7, Rust stable for x86_64-pc-windows-msvc, 
 
 ## Updates
 
-Choose **Nevernote → About Nevernote → Check for Updates…** on macOS or **File → Check for Updates…** on Windows to query the latest stable GitHub release. If a newer ZIP is available for Apple Silicon or Windows x64, choose **Download Update…** and select a folder. Nevernote checks the ZIP against the SHA-256 digest from GitHub before saving it. The About window shows the download location and installation instructions. This checks file integrity, not publisher identity.
+Choose **Nevernote → About Nevernote → Check for Updates…** on macOS or **File → Check for Updates…** on Windows to query the latest stable GitHub release. Choose **Update and Restart** to install a newer stable version on Apple Silicon or Windows x64. Nevernote downloads the matching ZIP, checks its SHA-256 digest against the GitHub release metadata and stages it beside the app. This relies on GitHub and HTTPS for authenticity. The digest is not an independent publisher signature.
 
-Quit Nevernote, extract the ZIP and replace the existing application or portable executable. Reopen the application to use the new version. The updater does not replace your database or settings.
+Run the packaged application from a writable folder. Finish editing in open dialogs and wait for saves, sync and backups to complete. The updater replaces the macOS bundle or portable Windows executable and reopens Nevernote. Notes and settings stay in their existing location. Encrypted databases require the master password again. A release republished with the same version number requires a manual download.
 
 ## Working with notes
 

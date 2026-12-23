@@ -15,7 +15,15 @@ use tao::{
 #[path = "editor_menu.rs"]
 mod editor_menu;
 
+struct PendingInstall {
+    source: WindowId,
+    installer: crate::updates::Installer,
+    waiting: std::collections::HashSet<WindowId>,
+}
+
 enum Message {
+    UpdatePrepared(WindowId, Result<crate::updates::Installer, String>),
+    UpdateTimeout(u64),
     #[cfg(target_os = "macos")]
     EditorCommand(usize),
     AutoSync,
@@ -236,6 +244,9 @@ pub fn run(default_path: PathBuf) {
         .map(|c| c.title(&path))
         .unwrap_or_else(|| "Nevernote".into());
     let mut syncing = 0usize;
+    let mut downloading = false;
+    let mut pending: Option<PendingInstall> = None;
+    let mut generation = 0u64;
     let mut reschedule = false;
     let mut backup_tick: Option<Instant> = None;
     let mut backup_busy = false;
@@ -336,10 +347,61 @@ pub fn run(default_path: PathBuf) {
             }
             other=>other
         };
+        // Freeze each WebView only after the verified replacement is ready.
+        // Never restart if a window is busy, unresponsive or has unsaved edits.
+        let failure = match &event {
+            Event::UserEvent(Message::UpdateTimeout(n)) if *n == generation && pending.is_some() =>
+                Some("A window did not respond. Try again.".to_owned()),
+            Event::UserEvent(Message::Request(id, msg)) if msg["op"] == "updateReady" => {
+                let Some(job) = pending.as_mut() else { return };
+                if msg["generation"] != generation || !job.waiting.remove(id) { return; }
+                if msg["ready"] != true || syncing > 0 || backup_busy || !views.contains_key(&job.source)
+                    || job.waiting.iter().any(|key| !views.contains_key(key)) {
+                    Some("Finish saving, close other dialogs and wait for sync or backup to finish before updating.".to_owned())
+                } else if job.waiting.is_empty() {
+                    let job = pending.take().unwrap();
+                    match job.installer.start() {
+                        Ok(()) => { *flow = ControlFlow::Exit; return; }
+                        Err(e) => Some(e.to_string()),
+                    }
+                } else { return; }
+            }
+            _ => None,
+        };
+        if let Some(error) = failure {
+            pending = None;
+            for view in views.values() {
+                view.receive(&json!({"op":"updateAborted","error":error}));
+            }
+            return;
+        }
         let (id, reply, changes) = match event {
             #[cfg(target_os = "macos")]
             Event::NewEvents(tao::event::StartCause::Init) => return set_dock_icon(),
+            Event::UserEvent(Message::UpdatePrepared(id, result)) => {
+                downloading = false;
+                let Some(source) = views.get(&id) else { return };
+                let installer = match result {
+                    Ok(installer) => installer,
+                    Err(error) => {
+                        source.receive(&json!({"op":"updateResult","error":error}));
+                        return;
+                    }
+                };
+                generation += 1;
+                pending = Some(PendingInstall { source:id, installer, waiting:views.keys().copied().collect() });
+                for view in views.values() {
+                    view.receive(&json!({"op":"prepareRestart","generation":generation}));
+                }
+                let proxy = proxy.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_secs(8));
+                    let _ = proxy.send_event(Message::UpdateTimeout(generation));
+                });
+                return;
+            }
             Event::UserEvent(Message::Database(action)) => {
+                if pending.is_some() { return; }
                 let Some(file) = database_path(action, &default_path) else { return };
                 if syncing > 0 {
                     database_alert("Sync in progress", "Try again when sync finishes.", false);
@@ -607,21 +669,27 @@ pub fn run(default_path: PathBuf) {
                     }
                     return;
                 }
-                if matches!(op, "checkUpdate" | "downloadUpdate") {
-                    let folder = if op == "downloadUpdate" {
-                        let Some(dir) = crate::export::folder("Save Nevernote update") else {
-                            views[&id].receive(&json!({"op":"updateResult","data":{"cancelled":true}}));
-                            return;
-                        };
-                        Some(dir)
-                    } else { None };
+                if op == "checkUpdate" {
                     let proxy = proxy.clone();
                     std::thread::spawn(move || {
-                        let reply = match crate::updates::run(folder.as_deref(), &msg) {
+                        let reply = match crate::updates::check() {
                             Ok(data) => json!({"op":"updateResult","data":data}),
                             Err(e) => json!({"op":"updateResult","error":e.to_string()}),
                         };
                         let _ = proxy.send_event(Message::Reply(id, reply));
+                    });
+                    return;
+                }
+                if op == "downloadUpdate" {
+                    if downloading || pending.is_some() || syncing > 0 || backup_busy {
+                        views[&id].receive(&json!({"op":"updateResult","error":"Wait for the current update, sync or backup to finish and try again."}));
+                        return;
+                    }
+                    downloading = true;
+                    let proxy = proxy.clone();
+                    std::thread::spawn(move || {
+                        let installer = crate::updates::prepare(&msg).map_err(|e| e.to_string());
+                        let _ = proxy.send_event(Message::UpdatePrepared(id, installer));
                     });
                     return;
                 }
@@ -941,6 +1009,7 @@ pub fn run(default_path: PathBuf) {
                     return;
                 }
                 if op == "openNote" {
+                    if pending.is_some() { return; }
                     let Some(key) = msg["id"].as_str() else {
                         return;
                     };

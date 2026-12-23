@@ -61,7 +61,7 @@ modal.addEventListener('close', updateToolbar);
 bar.addEventListener('mousedown', (e) => {
   if (e.target.closest('button')) e.preventDefault();
 });
-let pendingSaves = 0, savingTimer;
+let pendingSaves = 0, savingTimer, saveFailed = false;
 const send = (op, extra = {}) => {
   if (op === 'save' && ++pendingSaves === 1) {
     // Fast local saves should not flash a message on every keystroke.
@@ -533,8 +533,21 @@ const exportReply = setupExport(send, () => {
   return {ready, id, notes, keys: live(), results};
 });
 const vaultUI = securityUI(send);
-window.receive = ({ error, data, op, request, security, busy }) => {
+window.receive = ({ error, data, op, request, security, busy, generation }) => {
+  if (op === 'prepareRestart') {
+    const canRestart = !pendingSaves && !saveFailed && !replacingCode &&
+      !document.querySelector('dialog[open]:not(#updatesDialog, #vaultDialog.unlock)');
+    if (canRestart) $('restartNotice').showModal();
+    send('updateReady', {generation, ready:canRestart});
+    return;
+  }
+  if (op === 'updateAborted') {
+    $('restartNotice').close();
+    if ($('updatesDialog').open) updateResult(null, error);
+    return;
+  }
   if (op === 'save') {
+    saveFailed = !!error;
     pendingSaves = Math.max(0, pendingSaves - 1);
     if (!pendingSaves) {
       clearTimeout(savingTimer);

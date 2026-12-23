@@ -313,7 +313,7 @@ export function importMarkdown(dialog, sanitize, dateFormat, defaultTags, commit
     ok.textContent = batch.length > 1 ? 'Import ' + count + ' notes' : 'Import';
     ok.disabled = !count;
   }
-  window.markdownReply = (data, imagesOnly) => {
+  const reply = (data, imagesOnly) => {
     if (!file.isConnected) return;
     if (imagesOnly) return update(data);
     ok.disabled = true;
@@ -366,11 +366,12 @@ export function importMarkdown(dialog, sanitize, dateFormat, defaultTags, commit
     }
     files.value = '';
   };
-  document.getElementById('modal').addEventListener(
-    'close',
-    () => {
-      if (!file.isConnected || !file.closest('dialog')?.open) delete window.markdownReply;
-    },
-    { once: true },
-  );
+  window.markdownReply = reply;
+  const modal = document.getElementById('modal');
+  // A previous dialog's close event may arrive after the next import opens.
+  modal.addEventListener('close', function cleanup() {
+    if (file.isConnected && modal.open) return;
+    modal.removeEventListener('close', cleanup);
+    if (window.markdownReply === reply) delete window.markdownReply;
+  });
 }

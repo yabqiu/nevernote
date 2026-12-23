@@ -5,7 +5,7 @@ const { chromium } = require('playwright'),
   const b = await chromium.launch({ channel: 'chrome' });
   try {
     const p = await b.newPage();
-    await p.evaluate(() => { window.appVersion = '0.0.7'; window.buildTime = '2026-12-21 12:00:00 CST'; });
+    await p.evaluate(() => { window.appVersion = '0.0.8'; window.buildTime = '2026-12-21 12:00:00 CST'; });
     p.setDefaultTimeout(3000);
     p.on('pageerror', console.error);
     await p.evaluate(
@@ -1171,7 +1171,7 @@ const { chromium } = require('playwright'),
     await p.click('#prefClose');
     await p.evaluate(()=>window.openAbout());
     assert.equal(await p.textContent('#updatesTitle'),'Nevernote');
-    assert.equal(await p.textContent('#aboutVersion'),'0.0.7');
+    assert.equal(await p.textContent('#aboutVersion'),'0.0.8');
     assert.match(await p.textContent('#aboutBuild'),/Built 2026-12-21/);
     assert(await p.isHidden('#downloadUpdate'));
     assert.equal(await p.textContent('#updateStatus'),'');
@@ -1179,18 +1179,23 @@ const { chromium } = require('playwright'),
     assert(await p.isHidden('#preferences'));
     assert(await p.isVisible('#updatesDialog'));
     assert.equal(await p.evaluate(()=>window.last.op),'checkUpdate');
-    await p.evaluate(()=>receive({op:'updateResult',data:{newer:true,tag:'0.0.8',latest:'0.0.8',digest:'abc'}}));
+    await p.evaluate(()=>receive({op:'updateResult',data:{newer:true,tag:'0.0.9',latest:'0.0.9',digest:'abc'}}));
     await p.click('#downloadUpdate');
-    assert.equal(await p.evaluate(()=>window.last.tag),'0.0.8');
-    await p.evaluate(()=>receive({op:'updateResult',data:{cancelled:true}}));
+    assert.equal(await p.evaluate(()=>window.last.tag),'0.0.9');
+    assert.equal(await p.innerText('#downloadUpdate'), 'Update and Restart');
+    assert(await p.isDisabled('#closeUpdates'));
+    await p.evaluate(()=>receive({op:'updateResult',error:'Package verification failed.'}));
     assert(await p.isEnabled('#downloadUpdate'));
+    assert(await p.isEnabled('#closeUpdates'));
     await p.click('#downloadUpdate');
-    await p.evaluate(()=>receive({op:'updateResult',data:{newer:true,name:'Nevernote-test.zip',saved:'/Downloads'}}));
-    assert(await p.isVisible('#updatesTitle'));
-    assert.match(await p.textContent('#updateStatus'),/Verified Nevernote-test.zip in .Downloads/);
-    assert(await p.isHidden('#downloadUpdate'));
+    await p.evaluate(()=>receive({op:'prepareRestart',generation:7}));
+    assert.deepEqual(await p.evaluate(()=>window.last),{op:'updateReady',generation:7,ready:true});
+    assert(await p.isVisible('#restartNotice'));
+    await p.evaluate(()=>receive({op:'updateAborted',error:'Finish saving.'}));
+    assert(await p.isHidden('#restartNotice'));
+    assert.equal(await p.textContent('#updateStatus'),'Finish saving.');
     await p.click('#checkUpdate');
-    await p.evaluate(()=>receive({op:'updateResult',data:{latest:'0.0.7',newer:false}}));
+    await p.evaluate(()=>receive({op:'updateResult',data:{latest:'0.0.8',newer:false}}));
     assert(await p.isHidden('#downloadUpdate'));
     assert.match(await p.textContent('#updateStatus'),/up to date/);
     await p.click('#closeUpdates');

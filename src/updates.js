@@ -21,7 +21,10 @@ export function setupUpdates(send) {
   const check = $('checkUpdate'), download = $('downloadUpdate'), message = $('updateStatus');
   $('aboutVersion').textContent = window.appVersion || 'Unknown';
   let release;
+  dialog.oncancel = e => { if ($('closeUpdates').disabled) e.preventDefault(); };
+  $('restartNotice').oncancel = e => e.preventDefault();
   function requestUpdate(button) {
+    $('closeUpdates').disabled = button === download;
     check.disabled = download.disabled = true;
     if (button === check) download.hidden = true;
     message.classList.remove('error');
@@ -31,20 +34,17 @@ export function setupUpdates(send) {
   check.onclick = () => requestUpdate(check);
   download.onclick = () => requestUpdate(download);
   function updateResult(data, error) {
+    $('closeUpdates').disabled = false;
     check.disabled = download.disabled = false;
     check.textContent = 'Check Again';
-    if (!data?.cancelled) release = data;
-    download.hidden = !release?.newer || !release?.digest || !!release.saved;
+    if (data) release = data;
+    download.hidden = !release?.newer || !release?.digest;
     check.classList.toggle('primary', download.hidden);
     message.classList.toggle('error', !!error);
     if (error) message.textContent = error;
-    else if (release.saved) {
-      const app = window.nevernoteWindows ? 'Nevernote.exe' : 'Nevernote.app';
-      message.textContent = 'Verified ' + release.name + ' in ' + release.saved +
-        '. Quit Nevernote, extract the ZIP, replace ' + app + ' and reopen it. Your notes are stored separately.';
-    } else if (!release.newer) message.textContent = 'Nevernote is up to date. Latest stable version: ' + release.latest + '.';
+    else if (!release.newer) message.textContent = 'Nevernote is up to date. Latest stable version: ' + release.latest + '.';
     else message.textContent = 'Nevernote ' + release.latest + ' is available. ' +
-      (release.digest ? 'Choose a folder to download the ZIP. Installation is manual.' : 'No verifiable package is available for this computer.');
+      (release.digest ? 'Nevernote will download the update, install it and restart automatically.' : 'No verifiable package is available for this computer.');
   }
   return updateResult;
 }

@@ -1065,7 +1065,7 @@ function flowDialog(chart) {
       save();
       box.focus({ preventScroll: true });
     }
-  });
+  }, prefs);
 }
 $('flow').onclick = () => flowDialog();
 edit.addEventListener('keydown', (e) => {

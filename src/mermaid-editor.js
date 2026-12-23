@@ -1,4 +1,85 @@
 import mermaid from 'mermaid';
+import { paintMermaid } from './mermaid-highlight.js';
+
+function setupSplit(prefs) {
+  const handle = document.getElementById('diagramSplit');
+  const editor = handle.parentElement;
+  const layout = document.getElementById('diagramLayout');
+  const saved = prefs.mermaidLayout;
+  const shares = {side:43, stacked:50};
+  for (const key of Object.keys(shares)) {
+    if (saved?.[key] > 0 && saved[key] < 100 && Number.isFinite(saved[key])) shares[key] = saved[key];
+  }
+  let axis, size, offset, current;
+  let preferStacked = typeof saved?.stackedLayout === 'boolean' ? saved.stackedLayout : undefined;
+  function remember() {
+    if (!layout.disabled) preferStacked = axis === 'stacked';
+    shares[axis] = current;
+    prefs.saveMermaidLayout({...shares, stackedLayout: preferStacked});
+  }
+  function resize(value) {
+    if (!size) return;
+    const stacked = axis === 'stacked';
+    const min = Math.ceil(100 * (stacked ? 120 : 220) / size);
+    const max = Math.floor(100 * (size - (stacked ? 135 : 250)) / size);
+    current = Math.max(min, Math.min(max, value));
+    editor.style.setProperty('--source-size', size * current / 100 + 'px');
+    handle.setAttribute('aria-valuemin', min);
+    handle.setAttribute('aria-valuemax', max);
+    handle.setAttribute('aria-valuenow', Math.round(current));
+  }
+  function arrange() {
+    const narrow = editor.clientWidth < 500;
+    const stacked = narrow || (preferStacked ?? (window.innerWidth <= 680));
+    layout.disabled = narrow;
+    layout.title = narrow ? 'Widen the window for side-by-side layout'
+      : stacked ? 'Switch to side-by-side layout' : 'Switch to stacked layout';
+    layout.setAttribute('aria-label', layout.title);
+    layout.querySelector('path').setAttribute('d', stacked ? 'M12 4v16' : 'M3 12h18');
+    axis = stacked ? 'stacked' : 'side';
+    editor.classList.toggle('stacked', stacked);
+    handle.setAttribute('aria-orientation', stacked ? 'horizontal' : 'vertical');
+    handle.setAttribute('aria-label', stacked ? 'Mermaid source height' : 'Mermaid source width');
+    size = stacked ? editor.clientHeight - handle.offsetHeight : editor.clientWidth - handle.offsetWidth;
+    resize(shares[axis]);
+  }
+  layout.onclick = () => {
+    preferStacked = axis !== 'stacked';
+    arrange();
+    remember();
+  };
+  const position = e => axis === 'stacked' ? e.clientY : e.clientX;
+  const start = el => el.getBoundingClientRect()[axis === 'stacked' ? 'top' : 'left'];
+  handle.onpointerdown = e => {
+    if (e.button !== 0 || !e.isPrimary) return;
+    offset = position(e) - start(handle);
+    handle.setPointerCapture(e.pointerId);
+    handle.classList.add('dragging');
+  };
+  handle.onpointermove = e => {
+    if (!handle.hasPointerCapture(e.pointerId)) return;
+    resize(100 * (position(e) - start(editor) - offset) / size);
+  };
+  handle.onlostpointercapture = () => {
+    handle.classList.remove('dragging');
+    remember();
+  };
+  handle.ondblclick = () => {
+    resize(axis === 'stacked' ? 50 : 43);
+    remember();
+  };
+  handle.onkeydown = e => {
+    const [back, forward] = axis === 'stacked' ? ['ArrowUp','ArrowDown'] : ['ArrowLeft','ArrowRight'];
+    if (![back,forward,'Home','End'].includes(e.key)) return;
+    e.preventDefault();
+    resize(e.key === 'Home' ? 0 : e.key === 'End' ? 100 : current + (e.key === back ? -2 : 2));
+    remember();
+  };
+  const observer = new ResizeObserver(arrange);
+  observer.observe(editor);
+  arrange();
+  return observer;
+}
 
 const templates = {
   Flowchart: `flowchart TD
@@ -166,7 +247,7 @@ function imageUrl(svg) {
   return 'data:image/svg+xml;base64,' + btoa(binary);
 }
 
-export function diagramDialog(chart, dialog, apply) {
+export function diagramDialog(chart, dialog, apply, prefs) {
   let revision = 0,
     timer,
     rendered;
@@ -175,6 +256,11 @@ export function diagramDialog(chart, dialog, apply) {
   dialog(
     chart ? 'Edit Mermaid diagram' : 'Mermaid diagram',
     `<div id="templatePicker">
+      <button type="button" id="diagramLayout" aria-controls="diagramEditor">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+          <rect x="3" y="4" width="18" height="16" rx="3"/><path/>
+        </svg>
+      </button>
       <label>Template <select id="diagramTemplate"></select></label>
       <label>Direction
         <select id="diagramDirection">
@@ -190,9 +276,15 @@ export function diagramDialog(chart, dialog, apply) {
         <div class="diagramBar"><label for="steps">Mermaid source</label></div>
         <div id="diagramCode">
           <div id="diagramLines" aria-hidden="true"></div>
-          <textarea id="steps" autocapitalize="off" autocorrect="off" spellcheck="false" wrap="off"></textarea>
+          <div id="diagramInput">
+            <pre id="diagramHighlight" aria-hidden="true"></pre>
+            <textarea id="steps" autocapitalize="off" autocorrect="off" spellcheck="false" wrap="off"></textarea>
+          </div>
         </div>
       </section>
+      <div id="diagramSplit" role="separator" tabindex="0" aria-orientation="vertical"
+        aria-label="Mermaid source width" aria-controls="diagramCode"
+        title="Drag to resize or double-click to reset"></div>
       <section>
         <div class="diagramBar">Live preview
           <div id="diagramZoom">
@@ -222,8 +314,14 @@ export function diagramDialog(chart, dialog, apply) {
   const field = document.getElementById('steps'),
     preview = document.getElementById('diagramPreview'),
     status = document.getElementById('diagramStatus');
+  const split = setupSplit(prefs);
   const lines = document.getElementById('diagramLines');
-  field.onscroll = () => { lines.scrollTop = field.scrollTop; };
+  const layer = document.getElementById('diagramHighlight');
+  function syncScroll() {
+    lines.scrollTop = field.scrollTop;
+    layer.style.transform = 'translate(' + -field.scrollLeft + 'px,' + -field.scrollTop + 'px)';
+  }
+  field.onscroll = syncScroll;
   const minus = document.getElementById('zoomOut'), plus = document.getElementById('zoomIn'),
     fit = document.getElementById('zoomFit');
   let zoom = 100;
@@ -280,8 +378,9 @@ export function diagramDialog(chart, dialog, apply) {
     if (lines.dataset.count !== String(count)) {
       lines.dataset.count = count;
       lines.textContent = Array.from({length:count}, (_, i) => i + 1).join('\n');
-      lines.scrollTop = field.scrollTop;
     }
+    paintMermaid(layer, source);
+    syncScroll();
     clearTimeout(timer);
     ok.disabled = true;
     rendered = null;
@@ -318,6 +417,7 @@ export function diagramDialog(chart, dialog, apply) {
   modal.addEventListener(
     'close',
     () => {
+      split.disconnect();
       clearTimeout(timer);
       revision++;
     },

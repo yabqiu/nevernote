@@ -5,7 +5,7 @@ const { chromium } = require('playwright'),
   const b = await chromium.launch({ channel: 'chrome' });
   try {
     const p = await b.newPage();
-    await p.evaluate(() => { window.appVersion = '0.0.9'; window.buildTime = '2026-12-21 12:00:00 CST'; });
+    await p.evaluate(() => { window.appVersion = '0.0.10'; window.buildTime = '2026-12-21 12:00:00 CST'; });
     p.setDefaultTimeout(3000);
     p.on('pageerror', console.error);
     await p.evaluate(
@@ -1222,7 +1222,7 @@ const { chromium } = require('playwright'),
     await p.click('#prefClose');
     await p.evaluate(()=>window.openAbout());
     assert.equal(await p.textContent('#updatesTitle'),'Nevernote');
-    assert.equal(await p.textContent('#aboutVersion'),'0.0.9');
+    assert.equal(await p.textContent('#aboutVersion'),'0.0.10');
     assert.match(await p.textContent('#aboutBuild'),/Built 2026-12-21/);
     assert(await p.isHidden('#downloadUpdate'));
     assert.equal(await p.textContent('#updateStatus'),'');
@@ -1230,9 +1230,9 @@ const { chromium } = require('playwright'),
     assert(await p.isHidden('#preferences'));
     assert(await p.isVisible('#updatesDialog'));
     assert.equal(await p.evaluate(()=>window.last.op),'checkUpdate');
-    await p.evaluate(()=>receive({op:'updateResult',data:{newer:true,tag:'0.0.10',latest:'0.0.10',digest:'abc'}}));
+    await p.evaluate(()=>receive({op:'updateResult',data:{newer:true,tag:'0.0.11',latest:'0.0.11',digest:'abc'}}));
     await p.click('#downloadUpdate');
-    assert.equal(await p.evaluate(()=>window.last.tag),'0.0.10');
+    assert.equal(await p.evaluate(()=>window.last.tag),'0.0.11');
     assert.equal(await p.innerText('#downloadUpdate'), 'Update and Restart');
     assert(await p.isDisabled('#closeUpdates'));
     await p.evaluate(()=>receive({op:'updateResult',error:'Package verification failed.'}));
@@ -1246,7 +1246,7 @@ const { chromium } = require('playwright'),
     assert(await p.isHidden('#restartNotice'));
     assert.equal(await p.textContent('#updateStatus'),'Finish saving.');
     await p.click('#checkUpdate');
-    await p.evaluate(()=>receive({op:'updateResult',data:{latest:'0.0.9',newer:false}}));
+    await p.evaluate(()=>receive({op:'updateResult',data:{latest:'0.0.10',newer:false}}));
     assert(await p.isHidden('#downloadUpdate'));
     assert.match(await p.textContent('#updateStatus'),/up to date/);
     await p.click('#closeUpdates');
@@ -1647,6 +1647,35 @@ const { chromium } = require('playwright'),
     await p.click('#flow');
     assert.equal(await p.inputValue('#diagramTemplate'),'Flowchart');
     const initialFlow = await p.inputValue('#steps');
+    const diagramDivider = p.locator('#diagramSplit');
+    const splitBox = await diagramDivider.boundingBox();
+    const splitX = splitBox.x + splitBox.width / 2, splitY = splitBox.y + 60;
+    await p.mouse.move(splitX,splitY);
+    await p.mouse.down();
+    await p.mouse.move(splitX + 85,splitY);
+    await p.mouse.up();
+    assert(Math.abs((await diagramDivider.boundingBox()).x - splitBox.x - 85) < 2);
+    await diagramDivider.press('ArrowLeft');
+    assert((await diagramDivider.boundingBox()).x < splitBox.x + 85);
+    await diagramDivider.dblclick();
+    assert(Math.abs((await diagramDivider.boundingBox()).x - splitBox.x) < 2);
+    await p.click('#diagramLayout');
+    assert.equal(await p.getAttribute('#diagramLayout','title'),'Switch to side-by-side layout');
+    assert.equal(await p.getAttribute('#diagramLayout path','d'),'M12 4v16');
+    const horizontal = await diagramDivider.boundingBox();
+    assert(horizontal.width > horizontal.height);
+    await p.mouse.move(horizontal.x + 80, horizontal.y + 7);
+    await p.mouse.down();
+    await p.mouse.move(horizontal.x + 80, horizontal.y + 47);
+    await p.mouse.up();
+    assert(Math.abs((await diagramDivider.boundingBox()).y - horizontal.y - 40) < 2);
+    await diagramDivider.dblclick();
+    assert(Math.abs((await diagramDivider.boundingBox()).y - horizontal.y) < 2);
+    await p.click('#diagramLayout');
+    assert.equal(await p.getAttribute('#diagramLayout','title'),'Switch to stacked layout');
+    assert.equal(await p.getAttribute('#diagramLayout path','d'),'M3 12h18');
+    assert(Math.abs((await diagramDivider.boundingBox()).x - splitBox.x) < 2);
+    assert.equal(await p.inputValue('#steps'),initialFlow);
     for (const dir of ['LR','RL','BT','TD']) {
       await p.selectOption('#diagramDirection',dir);
       await p.waitForSelector('#ok:enabled');
@@ -1654,9 +1683,27 @@ const { chromium } = require('playwright'),
     }
     await p.fill('#steps','%% example\ngraph LR; A --> B');
     assert.equal(await p.inputValue('#diagramDirection'),'LR');
+    assert.equal(await p.textContent('#diagramHighlight .hljs-comment'),'%% example');
+    assert.equal(await p.textContent('#diagramHighlight .hljs-arrow'),'-->');
+    assert.equal(await p.textContent('#diagramHighlight .hljs-type'),'LR');
+    const longDiagram = 'graph TD\n' + '%% 中文 <img>\n'.repeat(60) + 'A[' + 'test'.repeat(90) + ']';
+    await p.fill('#steps',longDiagram);
+    assert.equal(await p.textContent('#diagramHighlight'),longDiagram);
+    assert.equal(await p.locator('#diagramHighlight img').count(),0);
+    await p.locator('#steps').evaluate(el => { el.scrollTop = el.scrollLeft = 200; });
+    await p.waitForFunction(() => {
+      const field = document.querySelector('#steps');
+      const box = field.getBoundingClientRect();
+      const layer = document.querySelector('#diagramHighlight').getBoundingClientRect();
+      return field.scrollLeft && field.scrollTop &&
+        Math.abs(box.left - layer.left - field.scrollLeft) < 1 &&
+        Math.abs(box.top - layer.top - field.scrollTop) < 1;
+    });
     await p.fill('#steps',initialFlow);
     for (const name of ['Simple flowchart','Sequence diagram','Class diagram','State diagram','ER diagram','Gantt chart','Pie chart','Flowchart']) {
       await p.selectOption('#diagramTemplate',name);
+      assert.equal(await p.textContent('#diagramHighlight'),await p.inputValue('#steps'));
+      assert(await p.locator('#diagramHighlight .hljs-keyword').count(), name);
       assert.equal(await p.isVisible('#diagramDirection'), /flowchart/i.test(name));
       await p.waitForSelector('#diagramPreview img');
       assert(await p.isEnabled('#ok'), name);
@@ -1685,8 +1732,18 @@ const { chromium } = require('playwright'),
         assert.equal(await p.innerText('#zoomFit'),'75%');
       }
     }
+    await diagramDivider.press('ArrowRight');
+    await p.click('#diagramLayout');
+    await diagramDivider.press('ArrowUp');
+    const savedLayout = await p.evaluate(() => window.ipc.prefs.mermaidLayout);
+    assert.deepEqual(savedLayout, {side:45, stacked:48, stackedLayout:true});
     await p.click('#ok');
+    await p.evaluate(() => receive({op:'preferences', data:JSON.parse(JSON.stringify(window.ipc.prefs))}));
     await charts.first().dblclick();
+    assert.equal(await diagramDivider.getAttribute('aria-orientation'),'horizontal');
+    assert.equal(await diagramDivider.getAttribute('aria-valuenow'),'48');
+    await p.click('#diagramLayout');
+    assert.equal(await diagramDivider.getAttribute('aria-valuenow'),'45');
     assert.equal(await p.inputValue('#diagramTemplate'),'Current diagram');
     await p.selectOption('#diagramTemplate','Pie chart');
     await p.fill('#steps','pie\n    "Test" : 1');

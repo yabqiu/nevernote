@@ -11,7 +11,7 @@ const defaults = {
 };
 
 export function preferences(send, render, sync, restoreSidebar) {
-  let sidebar;
+  let sidebar, mermaidLayout;
   const panel = $('preferences'),
     status = $('prefStatus');
   const sort = $('sortNotes'), listSort = $('listSort');
@@ -55,7 +55,7 @@ export function preferences(send, render, sync, restoreSidebar) {
     render();
   }
   function values() {
-    const prefs = {sidebar};
+    const prefs = {sidebar, mermaidLayout};
     for (const id of Object.keys(defaults)) {
       const el = $(id);
       if (id === 'theme') prefs.theme = el.querySelector(':checked').value;
@@ -103,6 +103,11 @@ export function preferences(send, render, sync, restoreSidebar) {
   };
   $('sync').onclick = sync;
   return {
+    get mermaidLayout() { return mermaidLayout; },
+    saveMermaidLayout(layout) {
+      mermaidLayout = layout;
+      send('setPreferences', { prefs: values() });
+    },
     saveSidebar(layout) {
       sidebar = layout;
       send('setPreferences', { prefs: values() });
@@ -115,6 +120,7 @@ export function preferences(send, render, sync, restoreSidebar) {
       }
       if (op === 'preferences') {
         sidebar = data?.sidebar;
+        mermaidLayout = data?.mermaidLayout;
         restoreSidebar(sidebar);
         apply(data);
       }

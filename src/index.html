@@ -913,7 +913,16 @@
       background: var(--ui-hover, #f1f3fa);
     }
     #searchBox { position: relative; }
-    #search { width: 100%; padding-right: 34px; }
+    #search {
+      width: 100%;
+      padding-right: 34px;
+      background-color: transparent;
+    }
+    #search::placeholder { color: var(--ui-muted, #616e89); opacity: 1; }
+    #search:focus {
+      background-color: color-mix(in srgb, var(--ui-paper) 50%, transparent);
+      border-color: var(--ui-accent, #5055ca);
+    }
     #search:placeholder-shown + #clearSearch { display: none; }
     #clearSearch {
       position: absolute;
@@ -1661,11 +1670,23 @@
     }
     #fields #templatePicker label:not([hidden]) {display:flex;align-items:center;gap:8px;margin:0}
     #fields #templatePicker select {width:auto;margin:0;padding:6px 10px;color:var(--ui-text,#242942)}
-    @media(max-width:800px) { #templatePicker {grid-column:1/-1;justify-self:start} }
+    #diagramLayout {display:grid;place-items:center;padding:5px;color:inherit}
+    @media(max-width:860px) { #templatePicker {grid-column:1/-1;justify-self:start} }
     #diagramEditor {
-      grid-column:1/-1;display:grid;grid-template-columns:minmax(0, 43fr) minmax(0,57fr);
-      gap:14px; color:var(--diagram-muted);
+      grid-column:1/-1;display:grid;grid-template-columns:var(--source-size,43fr) 14px minmax(0,57fr);
+      height:calc(var(--diagram-height) + 44px);
+      color:var(--diagram-muted);
     }
+    #diagramSplit {display:grid;place-items:center;cursor:col-resize;touch-action:none;user-select:none}
+    #diagramSplit::before {content:"";width:3px;height:40px;border-radius:3px;background:var(--diagram-line)}
+    #diagramEditor.stacked {
+      grid-template-columns:minmax(0,1fr);
+      grid-template-rows:var(--source-size,1fr) 14px minmax(0,1fr);
+      min-height:300px;
+    }
+    .stacked #diagramSplit {cursor:row-resize}
+    .stacked #diagramSplit::before {width:40px;height:3px}
+    #diagramSplit:is(:hover,:focus-visible,.dragging)::before {background:var(--ui-accent,#5055ca)}
     #diagramEditor section {
       border:1px solid var(--diagram-line);border-radius:11px;overflow:hidden;min-width:0;
       background:var(--ui-paper,#fff);
@@ -1681,19 +1702,30 @@
     #diagramZoom #zoomFit {min-width:44px;font-size:12px;font-weight:500}
     #diagramZoom button:hover {background:var(--ui-active,#e2e8ff)}
     #diagramZoom button:disabled {opacity:.35}
-    #diagramCode,#diagramPreview {display:flex;height:var(--diagram-height)}
+    #diagramCode,#diagramPreview {display:flex;height:calc(100% - 42px)}
     #diagramCode:focus-within {box-shadow:inset 3px 0 var(--ui-accent,#5055ca)}
-    #steps,#diagramLines {
+    #diagramInput {position:relative;flex:1;min-width:0;overflow:hidden}
+    #steps,#diagramLines,#diagramHighlight {
       font:13px/1.75 Menlo,monospace;margin:0;border:0;border-radius:0;
       padding:14px 12px;white-space:pre;background:transparent;
+      font-variant-ligatures:none;tab-size:2;overflow-wrap:normal;
     }
     #diagramLines {
       text-align:right;min-width:40px;overflow:hidden;flex:none;user-select:none;
       color:var(--diagram-muted);opacity:.68;border-right:1px solid var(--diagram-line);
       padding-bottom:36px;
     }
-    #steps {flex:1;min-width:0;resize:none;outline:none;box-shadow:none;
-      color:var(--ui-text,#242942);tab-size:2;overflow:auto}
+    #diagramHighlight {position:absolute;top:0;left:0;pointer-events:none;user-select:none;
+      color:var(--ui-text,#242942)}
+    #diagramHighlight .hljs-arrow {color:#08766c}
+    #steps {position:relative;display:block;height:100%;resize:none;outline:none;box-shadow:none;
+      color:transparent;-webkit-text-fill-color:transparent;overflow:auto;
+      caret-color:var(--ui-accent,#3945bd)}
+    #steps::selection {background:color-mix(in srgb,var(--ui-accent,#3945bd) 24%,transparent)}
+    @media (forced-colors:active) {
+      #diagramHighlight {display:none}
+      #steps {color:CanvasText;-webkit-text-fill-color:CanvasText}
+    }
     #diagramPreview {
       padding:18px;overflow:auto;
       background:radial-gradient(#8495ab29 .8px,transparent .9px) center/16px 16px;
@@ -1733,10 +1765,7 @@
       cursor: pointer;
     }
     @media (max-width: 680px) {
-      #diagramEditor {
-        grid-template-columns: 1fr;
-      }
-      #modal[open]:has(#diagramEditor) {--diagram-height:max(135px,26vh);padding:14px;gap:10px}
+      #modal[open]:has(#diagramEditor) {--diagram-height:max(270px,52vh);padding:14px;gap:10px}
       #templatePicker {grid-column:1/-1;justify-self:start}
       #modal:has(#diagramEditor) h2 {grid-column:1/-1}
       #diagramStatus {grid-column:1/-1}

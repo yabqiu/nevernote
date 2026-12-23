@@ -103,6 +103,12 @@ const { chromium } = require('playwright'),
         .replace('/*bundle*/', () => fs.readFileSync('src/bundle.js', 'utf8')),
     );
     if (process.env.NEVERNOTE_WINDOWS_UI) {
+      await p.evaluate(() => setWindowList([[null,'Nevernote'],['a','Demo'],['b','Demo']]));
+      assert.deepEqual(await p.locator('#winWindows option').allTextContents(), ['Windows','✓ Nevernote','Demo','Demo']);
+      await p.selectOption('#winWindows', JSON.stringify('b'));
+      assert.deepEqual(await p.evaluate(() => window.last), {op:'activateWindow', key:'b'});
+      await p.evaluate(() => setWindowList([[null,'Nevernote'],['b','Renamed']]));
+      assert.deepEqual(await p.locator('#winWindows option').allTextContents(), ['Windows','✓ Nevernote','Renamed']);
       await p.click('#winSettings');
       assert(await p.isVisible('#preferences'));
       await p.click('#prefClose');
@@ -1018,10 +1024,35 @@ const { chromium } = require('playwright'),
     await command('View','toolbar');
     await p.waitForSelector('#bar');
     await command('View','sidebar');
-    assert(await p.isHidden('#sidebar'));
+    await p.waitForSelector('#sidebar',{state:'hidden'});
     await command('View','search');
-    assert(await p.isVisible('#sidebar'));
+    await p.waitForSelector('#sidebar',{state:'visible'});
     assert(await p.evaluate(() => document.activeElement.id === 'search'));
+    const railWidth = () => p.locator('#sidebarFrame').evaluate(el => el.offsetWidth);
+    const finishRail = () => p.locator('#sidebarFrame').evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+    const dragRail = async x => {
+      await p.mouse.move(await railWidth(), 150);
+      await p.mouse.down();
+      await p.mouse.move(x, 150, {steps:8});
+      await p.mouse.up();
+      await finishRail();
+    };
+    await finishRail();
+    await dragRail(375);
+    assert.equal(await railWidth(),375);
+    await dragRail(130);
+    assert.equal(await railWidth(),0);
+    assert.deepEqual(await p.evaluate(()=>window.ipc.prefs.sidebar),{collapsed:true,width:375});
+    await p.mouse.move(2,150);
+    await p.click('#sidebarArrow');
+    await finishRail();
+    assert.equal(await railWidth(),375);
+    await p.mouse.dblclick(375,150);
+    await finishRail();
+    assert.equal(await railWidth(),0);
+    await p.evaluate(()=>receive({op:'preferences',data:{...window.ipc.prefs,sidebar:{collapsed:false,width:300}}}));
+    await finishRail();
+    assert.equal(await railWidth(),300);
     await command('Help','documentation');
     await p.waitForSelector('#documentation');
     await p.click('#guideTabs button:has-text("Search and tags")');
@@ -1666,24 +1697,25 @@ const { chromium } = require('playwright'),
     for (const shortcut of ['Meta+Backslash', 'Control+Backslash']) {
       await p.focus('#edit');
       await p.keyboard.press(shortcut);
-      assert(await p.isHidden('#sidebar'));
+      await p.waitForSelector('#sidebar',{state:'hidden'});
       await p.keyboard.press(shortcut);
-      assert(await p.isVisible('#sidebar'));
+      await p.waitForSelector('#sidebar',{state:'visible'});
       assert(await p.evaluate(() => document.activeElement.id === 'edit'));
     }
     for (const key of ['Meta+Shift+f', 'Control+Shift+f']) {
       await p.click('#title');
       const width = (await p.locator('#edit').boundingBox()).width;
       await p.keyboard.press('Meta+Backslash');
-      assert(await p.isHidden('#sidebar'));
+      await p.waitForSelector('#sidebar',{state:'hidden'});
       assert((await p.locator('#edit').boundingBox()).width > width);
       await p.keyboard.press('Meta+Backslash');
-      assert(await p.isVisible('#sidebar'));
+      await p.waitForSelector('#sidebar',{state:'visible'});
       await p.keyboard.press('Meta+Backslash');
       if (key.startsWith('Meta')) await p.focus('#edit');
       await p.keyboard.press(key);
       assert(await p.isHidden('#linkDialog'));
       assert(await p.evaluate(() => document.activeElement.id === 'search'));
+      await finishRail();
     }
     await p.evaluate(() => window.createNote());
     await p.fill('#edit','C++ and c++');

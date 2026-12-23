@@ -171,8 +171,36 @@ impl View {
             export_folder: None,
         })
     }
+    // Apply both local saves and remote changes to the standalone window.
+    fn update_note_window(&self, updates: &Value) -> bool {
+        let Some(key) = &self.note else { return true };
+        let note = &updates[key];
+        if note["deleted"] == true {
+            return false;
+        }
+        if let Some(title) = note["title"].as_str() {
+            self.window.set_title(if title.is_empty() { "Untitled" } else { title });
+        }
+        true
+    }
+
     fn receive(&self, reply: &Value) {
         let _ = self.web.evaluate_script(&format!("receive({reply})"));
+    }
+}
+
+// Windows uses a WebView menu. Use note IDs, not titles, to distinguish duplicates.
+fn refresh_window_list(views: &HashMap<WindowId, View>) {
+    if !cfg!(windows) {
+        return;
+    }
+    let mut entries: Vec<_> = views.values()
+        .map(|v| (v.note.as_deref(), v.window.title()))
+        .collect();
+    entries.sort_by_key(|(id, title)| (id.is_some(), title.to_lowercase(), *id));
+    let script = format!("window.setWindowList?.({})", json!(entries));
+    for view in views.values() {
+        let _ = view.web.evaluate_script(&script);
     }
 }
 
@@ -229,12 +257,12 @@ pub fn run(default_path: PathBuf) {
         crate::window_memory::WindowMemory::new(default_path.with_file_name("windows.json"));
     let events = EventLoopBuilder::<Message>::with_user_event().build();
     let proxy = events.create_proxy();
+    #[cfg(target_os = "macos")]
+    let editor_menu = install_menu(proxy.clone());
     let main = View::create(&memory, &events, proxy.clone(), None, &title).unwrap();
     let mut views = HashMap::from([(main.window.id(), main)]);
     let mut import_files = HashMap::new();
     let mut store = super::storage::Store::default();
-    #[cfg(target_os = "macos")]
-    let editor_menu = install_menu(proxy.clone());
     events.run(move |event, target, flow| {
         if reschedule {
             reschedule=false;
@@ -454,6 +482,7 @@ pub fn run(default_path: PathBuf) {
                 }
                 import_files.remove(&window_id);
                 views.remove(&window_id);
+                refresh_window_list(&views);
                 if views.is_empty() {
                     *flow = ControlFlow::Exit;
                 }
@@ -512,16 +541,13 @@ pub fn run(default_path: PathBuf) {
                         if count > 0 {
                             let script = format!("window.noteChanges?.({updates})");
                             views.retain(|_, view| {
-                                if view
-                                    .note
-                                    .as_ref()
-                                    .is_some_and(|key| updates[key]["deleted"] == true)
-                                {
+                                if !view.update_note_window(&updates) {
                                     return false;
                                 }
                                 let _ = view.web.evaluate_script(&script);
                                 true
                             });
+                            refresh_window_list(&views);
                         }
                         json!({"op":"s3Done","security":store.status(),"data":{"uploaded":uploaded,"downloaded":downloaded,"conflicts":conflicts,"deletionsSent":deletions.sent,"deletionsReceived":deletions.received}})
                     }
@@ -722,6 +748,7 @@ pub fn run(default_path: PathBuf) {
                     }
                 }
                 if op == "load" {
+                    refresh_window_list(&views);
                     if views[&id].note.is_none(){reschedule=true}
                     if let Some(update)=&progress{views[&id].receive(update)}
                     let unlock = store.check_unlocked(&path);
@@ -905,13 +932,20 @@ pub fn run(default_path: PathBuf) {
                     ));
                     return;
                 }
+                if op == "activateWindow" {
+                    if let Ok(key) = serde_json::from_value::<Option<String>>(msg["key"].take()) {
+                        if let Some(view) = views.values().find(|v| v.note == key) {
+                            view.reveal();
+                        }
+                    }
+                    return;
+                }
                 if op == "openNote" {
                     let Some(key) = msg["id"].as_str() else {
                         return;
                     };
                     if let Some(view) = views.values().find(|v| v.note.as_deref() == Some(key)) {
-                        view.window.set_minimized(false);
-                        view.window.set_focus();
+                        view.reveal();
                         return;
                     }
                     match View::create(
@@ -1019,15 +1053,8 @@ pub fn run(default_path: PathBuf) {
             return;
         }
         views.retain(|key, view| {
-            if let Some(note) = &view.note {
-                let n = &updates[note];
-                if n["deleted"] == true {
-                    return false;
-                }
-                if let Some(title) = n["title"].as_str() {
-                    view.window
-                        .set_title(if title.is_empty() { "Untitled" } else { title });
-                }
+            if !view.update_note_window(updates) {
+                return false;
             }
             if *key != id {
                 let _ = view
@@ -1036,6 +1063,7 @@ pub fn run(default_path: PathBuf) {
             }
             true
         });
+        refresh_window_list(&views);
         if views.is_empty() {
             *flow = ControlFlow::Exit;
         }
@@ -1123,7 +1151,17 @@ fn install_menu(
     edit.addItem(&NSMenuItem::separatorItem(mtm));
     add(&edit, "Select All", sel!(selectAll:), "a");
     let editor = editor_menu::EditorMenu::install(&bar, target, mtm);
+    // AppKit tracks titles, the active window and minimized windows automatically.
+    let windows = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str("Windows"));
+    let heading = NSMenuItem::new(mtm);
+    heading.setSubmenu(Some(&windows));
+    bar.insertItem_atIndex(&heading, bar.numberOfItems() - 1); // before Help
+    add(&windows, "Minimize", sel!(performMiniaturize:), "m");
+    add(&windows, "Zoom", sel!(performZoom:), "");
+    windows.addItem(&NSMenuItem::separatorItem(mtm));
+    add(&windows, "Bring All to Front", sel!(arrangeInFront:), "");
     app.setMainMenu(Some(&bar));
+    app.setWindowsMenu(Some(&windows));
     editor
 }
 

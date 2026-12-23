@@ -41,6 +41,25 @@ export function setupEditorMenus(send, readState, run) {
       };
       $('winSettings').before(control);
     }
+    const windowsMenu = document.createElement('select');
+    windowsMenu.id = 'winWindows';
+    windowsMenu.setAttribute('aria-label', 'Windows');
+    $('winHelp').before(windowsMenu);
+    window.setWindowList = entries => {
+      const heading = new Option('Windows', '');
+      heading.disabled = true;
+      windowsMenu.replaceChildren(heading);
+      for (const [key, title] of entries) {
+        const current = key === (window.standaloneNote ?? null);
+        windowsMenu.add(new Option((current ? '✓ ' : '') + title, JSON.stringify(key)));
+      }
+      windowsMenu.value = '';
+    };
+    window.setWindowList([]);
+    windowsMenu.onchange = () => {
+      if (windowsMenu.value) send('activateWindow', {key: JSON.parse(windowsMenu.value)});
+      windowsMenu.value = '';
+    };
   }
   function update() {
     frame = null;
@@ -54,6 +73,7 @@ export function setupEditorMenus(send, readState, run) {
       for (const option of $('winFile').options) {
         if (['new', 'import', 'export', 'backup'].includes(option.value)) option.disabled = !state.ready;
       }
+      $('winWindows').disabled = !state.ready;
       $('winView').disabled = !state.ready;
       // The modal unlock screen makes the regular Windows menu bar inert.
       const help = $('winHelp');

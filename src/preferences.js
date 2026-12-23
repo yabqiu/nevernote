@@ -10,7 +10,8 @@ const defaults = {
   editorSpacing: '1.75',
 };
 
-export function preferences(send, render, sync) {
+export function preferences(send, render, sync, restoreSidebar) {
+  let sidebar;
   const panel = $('preferences'),
     status = $('prefStatus');
   const sort = $('sortNotes'), listSort = $('listSort');
@@ -42,13 +43,17 @@ export function preferences(send, render, sync) {
     css.setProperty('--editor-spacing', $('editorSpacing').value);
     render();
   }
-  function save() {
-    const prefs = {};
+  function values() {
+    const prefs = {sidebar};
     for (const id of Object.keys(defaults)) {
       const el = $(id);
       if (id === 'theme') prefs.theme = el.querySelector(':checked').value;
       else prefs[id] = el.type === 'checkbox' ? el.checked : el.value;
     }
+    return prefs;
+  }
+  function save() {
+    const prefs = values();
     apply(prefs);
     status.textContent = 'Saving…';
     send('setPreferences', { prefs });
@@ -87,13 +92,21 @@ export function preferences(send, render, sync) {
   };
   $('sync').onclick = sync;
   return {
+    saveSidebar(layout) {
+      sidebar = layout;
+      send('setPreferences', { prefs: values() });
+    },
     get defaultImportTags() { return importTags; },
     receive(op, data, error) {
       if (error) {
         status.textContent = 'Settings error: ' + error;
         return;
       }
-      if (op === 'preferences') apply(data);
+      if (op === 'preferences') {
+        sidebar = data?.sidebar;
+        restoreSidebar(sidebar);
+        apply(data);
+      }
       else status.textContent = 'Saved locally';
     },
   };

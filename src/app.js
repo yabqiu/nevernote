@@ -1,3 +1,4 @@
+import { setupSidebar } from './sidebar.js';
 import { setupEditorMenus, presets } from './editor-menu.js';
 import { setupExport } from './markdown-export.js';
 import { checklist } from './checklist.js';
@@ -448,7 +449,7 @@ edit.addEventListener('dblclick', (e) => {
   flowDialog(chart);
 });
 function revealCurrentNote() {
-  if (standalone || $('sidebar').hidden) return;
+  if (standalone || $('sidebar').inert) return;
   const row = $('list').querySelector(':scope > .active, :scope > .selected');
   if (!row || row.dataset.key !== id) return;
   const title = row.firstElementChild;
@@ -585,18 +586,16 @@ window.receive = ({ error, data, op, request, security, busy }) => {
     status.textContent = '';
   }
 };
-function showSidebar(visible) {
-  $('sidebar').hidden = !visible;
-  window.dispatchEvent(new Event('resize'));
-}
+const sidebar = setupSidebar(standalone, layout => prefs.saveSidebar(layout));
+const showSidebar = sidebar.show;
 function focusSearch() {
   noteFind.close();
-  if ($('sidebar').hidden) showSidebar(true);
+  if ($('sidebar').inert) showSidebar(true);
   $('search').focus();
   $('search').select();
 }
 const noteFind = setupFind(edit);
-showSidebar(!standalone);
+sidebar.restore();
 document.addEventListener('keydown', (e) => {
   if (!(e.metaKey || e.ctrlKey) || e.altKey || e.isComposing ||
       document.querySelector('dialog[open]')) return;
@@ -625,7 +624,7 @@ document.addEventListener('keydown', (e) => {
   }
   if (e.key === '\\' || e.code === 'Backslash') {
     e.preventDefault();
-    if (!e.repeat) showSidebar($('sidebar').hidden);
+    if (!e.repeat) showSidebar($('sidebar').inert);
     return;
   }
 });
@@ -1058,6 +1057,7 @@ const prefs = preferences(
     if (ready) render();
   },
   folderSync,
+  sidebar.restore,
 );
 if (window.nevernoteWindows) {
   $('winActions').hidden = false;
@@ -1358,7 +1358,7 @@ function menuState() {
   const editing = note && !!document.activeElement.closest(editingSurface + ', #winFormat, #winInsert, #winView')
     && !!range && edit.contains(range.commonAncestorContainer);
   const checked = [];
-  if (!$('sidebar').hidden) checked.push('sidebar');
+  if (!$('sidebar').inert) checked.push('sidebar');
   if (formattingBar) checked.push('toolbar');
   if (editing) {
     for (const button of formatButtons) {
@@ -1399,7 +1399,7 @@ function editorCommand(key) {
   if (state.main) {
     if (key === 'overview') return returnHome();
     if (key === 'search') return focusSearch();
-    if (key === 'sidebar') return showSidebar($('sidebar').hidden);
+    if (key === 'sidebar') return showSidebar($('sidebar').inert);
   }
   if (!state.editing) return;
   if (document.activeElement !== edit) {

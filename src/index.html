@@ -121,11 +121,38 @@
       overflow: auto;
       flex: 1;
     }
+    #sidebarFrame {
+      --default-width:clamp(240px,28vw,320px);
+      --rail-width:clamp(160px,var(--preferred,var(--default-width)),min(560px,55vw));
+      display:flex;justify-content:flex-end;overflow:clip;flex:none;width:var(--rail-width);
+    }
+    #sidebarFrame.collapsed {width:0;visibility:hidden}
+    @media (prefers-reduced-motion:no-preference) {
+      #sidebarFrame.animated {transition:width 180ms ease;}
+      #sidebarFrame.animated.collapsed {transition:width 180ms ease,visibility 0s 180ms}
+      #sidebarArrow {transition:opacity 120ms}
+    }
+    #sidebarEdge {
+      position:relative;z-index:2;flex:none;width:12px;margin:0 -6px;
+      cursor:col-resize;touch-action:none;user-select:none;-webkit-user-select:none;
+    }
+    #sidebarEdge::before {content:"";position:absolute;inset:0 5px;pointer-events:none}
+    #sidebarEdge:is(:hover,.dragging)::before {background:var(--ui-accent,#5055ca);opacity:.45}
+    #sidebarArrow {
+      position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+      display:grid;place-items:center;width:22px;height:36px;padding:0;opacity:0;pointer-events:none;
+      border:1px solid var(--ui-line,#dce2ef);border-radius:9px;cursor:pointer;
+      background:var(--ui-paper,#fff);color:var(--ui-strong,#454eaf);box-shadow:0 2px 6px #14204718;
+    }
+    #sidebarEdge:not(.dragging):hover #sidebarArrow, #sidebarArrow:focus-visible {opacity:1;pointer-events:auto}
+    #sidebarArrow[aria-expanded=false] {left:7px;transform:translateY(-50%);border-radius:0 9px 9px 0}
+    #sidebarArrow[aria-expanded=false] svg {transform:rotate(180deg)}
     aside {
       display: flex;
       flex-direction: column;
       gap: 12px;
-      width: clamp(240px, 28vw, 320px);
+      width: var(--rail-width);
+      container-type:inline-size;
       flex: none;
       padding: 24px 18px;
       background: var(--ui-rail, #f5f7fc);
@@ -233,8 +260,8 @@
       color: var(--ui-strong, #4c56a6);
     }
     @media (max-width: 760px) {
+      #sidebarFrame {--default-width:215px}
       aside {
-        width: 215px;
         padding: 16px 12px;
       }
     }
@@ -900,6 +927,7 @@
     #winActions > * {width:82px; padding:4px; font-size:13px; background:transparent; border:0}
     #winActions > :hover {background:var(--ui-hover,#e7ebff)}
     #winFile {width:60px}
+    #winActions #winWindows {width:98px}
     #winSettings {margin-left:auto}
     #listHeader { margin-top: 6px; gap: 4px; flex-wrap: nowrap; }
     #count { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -928,12 +956,19 @@
       #listHeader { gap: 2px; }
     }
     #listSort {
+      min-width:0;flex-shrink:2;
       margin-left: auto;
       padding: 4px 2px;
       font-size: 12px;
       color: var(--ui-muted, #465574);
       background: transparent;
       border-color: transparent;
+    }
+    @container (max-width:210px) {
+      #listHeader {flex-wrap:wrap;gap:2px}
+      #listSort {width:100%;margin:0}
+      #count {max-width:calc(100% - 28px);letter-spacing:0}
+      #railTools {flex-wrap:wrap}
     }
     #listSort:hover { background: var(--ui-hover, #e9edff); }
     #searchTags { top: calc(100% + 5px); bottom: auto; width: 100%; }
@@ -1757,6 +1792,7 @@
     </select>
     <button id="winSettings">Settings</button>
   </div>
+  <div id="sidebarFrame" hidden>
   <aside id="sidebar" hidden>
     <div id="searchBox">
     <input
@@ -1791,6 +1827,12 @@
       <button id="syncState" title="Sync status"><span>Local only</span></button>
     </footer>
   </aside>
+  </div>
+  <div id="sidebarEdge" hidden title="Drag to resize or double-click to toggle">
+    <button id="sidebarArrow" type="button" aria-controls="sidebar">
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3 5 8l5 5"/></svg>
+    </button>
+  </div>
   <section id="overview" tabindex="-1" aria-label="Notes overview" hidden>
     <div>
       <header id="overviewHeader"><h1>Notes overview</h1></header>
@@ -2386,7 +2428,7 @@
         <h3>Getting started</h3>
         <p>Use Cmd on macOS and Ctrl on Windows for the shortcuts below.</p>
         <p>Choose <b>File → New Note</b> (Cmd/Ctrl+N), enter a title and start writing. Changes save automatically. Add tags at the bottom of the note.</p>
-        <p>Double-click a note in the sidebar to open it in a separate window. In the main window, use <b>View → Notes Overview</b> to return home. To recover a deleted note, open Trash and choose Restore.</p>
+        <p>Drag the sidebar divider to resize it. Double-click the divider or use its arrow to hide or show the sidebar. Double-click a note in the sidebar to open it in a separate window. Choose a title from the <b>Windows</b> menu to switch windows. In the main window, use <b>View → Notes Overview</b> to return home. To recover a deleted note, open Trash and choose Restore.</p>
       </section>
       <section id="guidePanel1" role="tabpanel" aria-labelledby="guideTab1" tabindex="0" hidden>
         <h3>Search and tags</h3>

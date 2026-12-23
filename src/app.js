@@ -1,3 +1,5 @@
+import { noteDate } from './note-dates.js';
+import { setupImagePreview } from './image-preview.js';
 import { setupSidebar } from './sidebar.js';
 import { setupEditorMenus, presets } from './editor-menu.js';
 import { setupExport } from './markdown-export.js';
@@ -144,7 +146,7 @@ const refreshTrash = setupTrash(() => notes, changes => {
   revealCurrentNote();
 });
 const visibleRows = new Map();
-const listDateFormat = new Intl.DateTimeFormat('en-US');
+
 const titleOrder = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
 let searchRefresh;
 function compareNotes(a, b, sort) {
@@ -163,7 +165,7 @@ function compareNotes(a, b, sort) {
 function updateSummary(btn, note) {
   const date = listTimestamp(note);
   const fields = [note.title || 'Untitled', note.text.slice(0, 90) || 'Empty note',
-    Number.isFinite(date) ? listDateFormat.format(date) : 'Unknown'];
+    noteDate(date)];
   fields.forEach((value, i) => {
     const el = btn.children[i];
     if (el.textContent !== value) el.textContent = value;
@@ -282,7 +284,7 @@ function showDates(note) {
       continue;
     }
     el.dateTime = date.toISOString();
-    el.textContent = dateFormat.format(date);
+    el.textContent = noteDate(value, true);
     el.title = date.toLocaleString('en-US');
   }
 }
@@ -320,7 +322,9 @@ function showOverview(refreshList = true) {
   });
   if (refreshList) render();
 }
+let noteFade;
 function select(k, refresh = true) {
+  const switching = id && id !== k && !$('notePane').hidden;
   $('overview').hidden = true;
   $('notePane').hidden = false;
   noteHeader.append(status);
@@ -339,6 +343,10 @@ function select(k, refresh = true) {
   // Older releases stored rendered HTML alongside optional Markdown.
   edit.innerHTML = sanitize(n.html || marked.parse(n.markdown || ''));
   edit.scrollTop = 0;
+  noteFade?.cancel();
+  if (switching && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    noteFade = $('notePane').animate([{opacity:.65}, {opacity:1}], {duration:130, easing:'ease-out'});
+  }
   if (refresh) render();
 }
 window.markdownHover = hovering => {
@@ -442,11 +450,14 @@ function sanitize(html) {
   for (const chart of box.querySelectorAll('div[data-flow="true"]')) prepareFlow(chart);
   return box.innerHTML;
 }
+const previewImage = setupImagePreview();
 edit.addEventListener('dblclick', (e) => {
   const chart = e.target.closest('div[data-flow="true"]');
-  if (!chart) return;
+  if (!chart && !e.target.matches('img')) return;
   e.preventDefault();
-  flowDialog(chart);
+  if (chart) return flowDialog(chart);
+  clearImage();
+  previewImage(e.target);
 });
 function revealCurrentNote() {
   if (standalone || $('sidebar').inert) return;
@@ -569,6 +580,7 @@ window.receive = ({ error, data, op, request, security, busy, generation }) => {
     return;
   }
   if (error) {
+    if (op === 'load') vaultUI(op, data, error);
     if (ready) document.body.inert = false;
     status.textContent = error;
     return;
@@ -597,6 +609,7 @@ window.receive = ({ error, data, op, request, security, busy, generation }) => {
       send('noteIndex');
     }
     status.textContent = '';
+    if (op === 'load') vaultUI(op, data);
   }
 };
 const sidebar = setupSidebar(standalone, layout => prefs.saveSidebar(layout));

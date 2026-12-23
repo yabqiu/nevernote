@@ -15,6 +15,7 @@ mod formatter;
 mod import_images;
 mod s3;
 mod storage;
+mod titlebar;
 mod updates;
 mod vault;
 mod workspaces;

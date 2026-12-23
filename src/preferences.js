@@ -21,6 +21,17 @@ export function preferences(send, render, sync, restoreSidebar) {
     save();
   };
   let importTags = defaults.defaultImportTags;
+  let themeTimer;
+  function applyTheme(theme) {
+    const root = document.documentElement;
+    if (root.dataset.theme === theme) return;
+    if (root.dataset.theme && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      root.classList.add('switchingTheme');
+      clearTimeout(themeTimer);
+      themeTimer = setTimeout(() => root.classList.remove('switchingTheme'), 250);
+    }
+    root.dataset.theme = theme;
+  }
   function apply(values) {
     for (const [id, fallback] of Object.entries(defaults)) {
       const el = $(id),
@@ -28,7 +39,7 @@ export function preferences(send, render, sync, restoreSidebar) {
       if (id === 'theme') {
         const choice = Array.from(el.elements).find(input => input.value === value) || el.elements[0];
         choice.checked = true;
-        document.documentElement.dataset.theme = choice.value;
+        applyTheme(choice.value);
       } else if (el.type === 'checkbox') el.checked = typeof value === 'boolean' ? value : fallback;
       else if (el.type === 'text') el.value = typeof value === 'string' ? value : fallback;
       else el.value = Array.from(el.options).some((o) => o.value === value) ? value : fallback;

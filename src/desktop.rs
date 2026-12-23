@@ -1,3 +1,4 @@
+use crate::titlebar::Palette;
 use crate::workspaces::Catalog;
 use serde_json::{Value, json};
 use std::{
@@ -62,6 +63,7 @@ impl View {
     }
 
     fn create(
+        palette: Palette,
         memory: &crate::window_memory::WindowMemory,
         events: &EventLoopWindowTarget<Message>,
         proxy: EventLoopProxy<Message>,
@@ -76,7 +78,9 @@ impl View {
                     760,
                 ));
         let (builder, position) = memory.restore(events, note.as_deref(), builder);
-        let window = builder.build(events).map_err(|e| e.to_string())?;
+        let window = palette.configure(builder).build(events).map_err(|e| e.to_string())?;
+        #[cfg(windows)]
+        palette.apply(&window);
         #[cfg(target_os = "macos")]
         let restored = crate::window_memory::restore_native(&window, note.as_deref());
         #[cfg(not(target_os = "macos"))]
@@ -270,7 +274,10 @@ pub fn run(default_path: PathBuf) {
     let proxy = events.create_proxy();
     #[cfg(target_os = "macos")]
     let editor_menu = install_menu(proxy.clone());
-    let main = View::create(&memory, &events, proxy.clone(), None, &title).unwrap();
+    let settings_path = default_path.with_file_name("settings.json");
+    let settings = preferences(&json!({"op":"preferences"}), &settings_path).unwrap_or_default();
+    let mut palette = Palette::from_settings(&settings);
+    let main = View::create(palette, &memory, &events, proxy.clone(), None, &title).unwrap();
     let mut views = HashMap::from([(main.window.id(), main)]);
     let mut import_files = HashMap::new();
     let mut store = super::storage::Store::default();
@@ -432,7 +439,7 @@ pub fn run(default_path: PathBuf) {
                 };
                 if !database_alert("Switch databases?", &format!("{}\n\nCurrent note windows will close. Finish any open dialogs first. Edits will be saved directly to this file. External files must be reopened manually after restarting.",file.display()), true) {return;}
                 let title = Catalog::read(&default_path).map(|catalog|catalog.title(&file)).unwrap_or_else(|_|"Nevernote".to_owned());
-                match View::create(&memory, target,proxy.clone(),None,&title) {
+                match View::create(palette, &memory, target,proxy.clone(),None,&title) {
                     Ok(main) => {
                         views = HashMap::from([(main.window.id(),main)]);
                         import_files.clear();
@@ -463,7 +470,7 @@ pub fn run(default_path: PathBuf) {
                 } else {
                     // Only standalone note windows remain. Load the database before creating.
                     let title = if path == default_path { "Nevernote".to_owned() } else { format!("Nevernote — {}", path.display()) };
-                    match View::create(&memory, target, proxy.clone(), None, &title) {
+                    match View::create(palette, &memory, target, proxy.clone(), None, &title) {
                         Ok(main) => {
                             new_note_on_load = Some(main.window.id());
                             views.insert(main.window.id(), main);
@@ -576,7 +583,7 @@ pub fn run(default_path: PathBuf) {
                         let restore = || -> crate::vault::Result<_> {
                             let (file, next) = store.restore_separately(&default_path, cfg, out)?;
                             let mut catalog = Catalog::read(&default_path)?;
-                            let main = View::create(&memory, target, proxy.clone(), None, &catalog.title(&file))?;
+                            let main = View::create(palette, &memory, target, proxy.clone(), None, &catalog.title(&file))?;
                             catalog.activate(&file)?;
                             Ok((file,next,main))
                         };
@@ -1018,6 +1025,7 @@ pub fn run(default_path: PathBuf) {
                         return;
                     }
                     match View::create(
+                        palette,
                         &memory,
                         target,
                         proxy.clone(),
@@ -1055,7 +1063,7 @@ pub fn run(default_path: PathBuf) {
                 }
                 let result = match op {
                     "preferences" | "setPreferences" => {
-                        preferences(&msg, &default_path.with_file_name("settings.json")).map_err(Into::into)
+                        preferences(&msg, &settings_path).map_err(Into::into)
                     }
                     "load" | "sync" | "save" | "search" | "noteIndex" => store.handle(&msg, &path),
                     _ => return,
@@ -1105,6 +1113,13 @@ pub fn run(default_path: PathBuf) {
             }
         }
         if reply["op"] == "setPreferences" && reply["data"].is_object() {
+            let next = Palette::from_settings(&reply["data"]);
+            if palette != next {
+                palette = next;
+                for view in views.values() {
+                    palette.apply(&view.window);
+                }
+            }
             let updated = json!({"op":"preferences","data":reply["data"]});
             for (other_id, view) in &views {
                 if *other_id != id {

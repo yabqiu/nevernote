@@ -1,6 +1,6 @@
 [package]
 name = "nevernote"
-version = "0.0.8"
+version = "0.0.9"
 edition = "2024"
 
 [dependencies]
@@ -41,4 +41,4 @@ http = "1"
 [target.'cfg(windows)'.dependencies]
 rfd = { version = "0.15", default-features = false }
 rusqlite = { version = "0.37", features = ["bundled-sqlcipher-vendored-openssl"] }
-windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32_Graphics_Dwm"] }

@@ -22,5 +22,5 @@
     ["sidebar","Show Sidebar","\\"], ["toolbar","Show Formatting Bar"], null,
     ["fullscreen","Full Screen"]
   ],
-  "Help": [["documentation","Nevernote Documentation"]]
+  "Help": [["documentation","Documentation"]]
 }

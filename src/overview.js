@@ -1,7 +1,7 @@
+import { noteDate } from './note-dates.js';
 import { splitTags, unique } from './tags.js';
 
 const number = new Intl.NumberFormat('en-US');
-const date = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 
 export function overview(entries, openNote, filterTag) {
   const counts = new Map();
@@ -44,6 +44,6 @@ export function overview(entries, openNote, filterTag) {
   entries.sort((a,b) => (b.date ?? -Infinity) - (a.date ?? -Infinity));
   for (const note of entries.slice(0, 6)) {
     $('recentNotes').append(row(note.title || 'Untitled',
-      Number.isFinite(note.date) ? date.format(note.date) : 'Unknown', () => openNote(note.key)));
+      noteDate(note.date), () => openNote(note.key)));
   }
 }

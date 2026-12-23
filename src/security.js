@@ -34,7 +34,32 @@ export function securityUI(send) {
     vaultUnlock: ['Unlock Nevernote', 'Unlock'],
     s3Restore: ['Restore encrypted notes', 'Restore'],
   };
+  let shake;
+  function clearUnlockError() {
+    shake?.cancel();
+    const field = form.querySelector('[aria-invalid="true"]');
+    if (field) {
+      field.removeAttribute('aria-invalid');
+      $('vaultError').textContent = '';
+    }
+  }
+  function showUnlockError() {
+    const field = $(recovery ? 'vaultKey' : 'vaultOld');
+    field.setAttribute('aria-invalid', 'true');
+    field.focus();
+    field.select();
+    shake?.cancel();
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      shake = form.animate(
+        [0, -9, 8, -6, 4, -2, 0].map(x => ({transform: 'translateX(' + x + 'px)', easing: 'ease-in-out'})),
+        {duration: 340},
+      );
+    }
+  }
+  $('vaultOld').addEventListener('input', clearUnlockError);
+  $('vaultKey').addEventListener('input', clearUnlockError);
   function layout() {
+    clearUnlockError();
     const setup = mode === 'vaultEnable';
     $('saveKey').hidden = !setup;
     $('oldRow').hidden = setup || recovery;
@@ -45,8 +70,33 @@ export function securityUI(send) {
     $('vaultCancel').hidden = mode === 'vaultUnlock';
     $('vaultError').textContent = '';
   }
+  function loadWorkspace() {
+    busy(true);
+    $('vaultError').textContent = 'Opening notes…';
+    send('load');
+  }
+  function revealWorkspace() {
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      dialog.close();
+      return;
+    }
+    dialog.classList.add('revealing');
+    const finish = () => {
+      clearTimeout(fallback);
+      dialog.removeEventListener('animationend', onEnd);
+      dialog.close();
+      dialog.classList.remove('revealing');
+    };
+    const onEnd = event => {
+      if (event.animationName === 'unlockFade' && event.target === dialog) finish();
+    };
+    dialog.addEventListener('animationend', onEnd);
+    const fallback = setTimeout(finish, 500);
+  }
   function open(action, key = '') {
+    busy(false);
     mode = action;
+    for (const field of form.querySelectorAll('input')) field.disabled = false;
     dialog.classList.toggle('unlock', action === 'vaultUnlock');
     $('restoreHint').hidden = action !== 's3Restore';
     recovery = false;
@@ -61,7 +111,7 @@ export function securityUI(send) {
     submit.disabled = $('vaultCancel').disabled = $('useRecovery').disabled = value;
   }
   dialog.oncancel = (e) => {
-    if (mode === 'vaultUnlock' || submit.disabled) e.preventDefault();
+    if (mode === 'vaultUnlock' || mode === 'openingWorkspace' || submit.disabled) e.preventDefault();
   };
   dialog.onclose = () => {
     form.reset();
@@ -251,6 +301,8 @@ export function securityUI(send) {
   form.onsubmit = (e) => {
     e.preventDefault();
     if (submit.disabled) return;
+    if (mode === 'openingWorkspace') return loadWorkspace();
+    clearUnlockError();
     const setup = mode === 'vaultEnable',
       newPassword = $('vaultNew').value;
     const err = $('vaultError');
@@ -281,6 +333,15 @@ export function securityUI(send) {
     else send(mode, auth);
   };
   return (op, data, error, status) => {
+    if (op === 'load') {
+      if (mode !== 'openingWorkspace' || !dialog.open) return;
+      if (error) {
+        $('vaultError').textContent = error;
+        submit.textContent = 'Retry';
+        submit.disabled = false;
+      } else revealWorkspace();
+      return;
+    }
     if (op === 's3Status') {
       ({lastSync,pending} = data);
       return renderStatus();
@@ -380,15 +441,24 @@ export function securityUI(send) {
     busy(false);
     if (error) {
       $(dialog.open ? 'vaultError' : 'securityResult').textContent = error;
+      if (dialog.open && op === 'vaultUnlock' && /^(wrong password|incorrect password|invalid recovery key)/i.test(error)) {
+        showUnlockError();
+      }
       return;
     }
     if (op === 'vaultPrepare') return open('vaultEnable', data.recovery);
     if (dialog.open) {
       form.reset();
       $('generatedKey').value = '';
+      if (op === 'vaultUnlock') {
+        // Keep the modal over the workspace until its first render is ready.
+        clearUnlockError();
+        mode = 'openingWorkspace';
+        for (const field of form.querySelectorAll('input')) field.disabled = true;
+        return loadWorkspace();
+      }
       dialog.close();
     }
-    if (op === 'vaultUnlock') send('load');
     if (op === 'vaultEnable')
       $('securityResult').textContent = 'Encrypted backup saved to ' + data.backup;
     if (op === 'vaultPassword')

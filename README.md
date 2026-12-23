@@ -2,7 +2,7 @@
 
 A local-first notebook for macOS and Windows built with Rust, Tao, Wry and SQLite. It includes a rich text editor, full-text and tag search, Markdown import, embedded attachments, offline Mermaid diagrams and optional sync.
 
-Open **Help → Nevernote Documentation** for the offline user guide.
+Open **Help → Documentation** for the offline user guide.
 
 ![Nevernote showing a sample note with a Mermaid diagram, Python code, a checklist and tags](assets/Nevernote-intro.png)
 

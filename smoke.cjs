@@ -5,7 +5,7 @@ const { chromium } = require('playwright'),
   const b = await chromium.launch({ channel: 'chrome' });
   try {
     const p = await b.newPage();
-    await p.evaluate(() => { window.appVersion = '0.0.8'; window.buildTime = '2026-12-21 12:00:00 CST'; });
+    await p.evaluate(() => { window.appVersion = '0.0.9'; window.buildTime = '2026-12-21 12:00:00 CST'; });
     p.setDefaultTimeout(3000);
     p.on('pageerror', console.error);
     await p.evaluate(
@@ -140,10 +140,35 @@ const { chromium } = require('playwright'),
     await waitForWorkspaceMenus(false);
     assert(await p.isVisible('#vaultKey'));
     await p.click('#useRecovery');
+    await p.emulateMedia({reducedMotion:process.env.NEVERNOTE_WINDOWS_UI ? 'reduce' : 'no-preference'});
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await p.fill('#vaultOld','wrong');
+      const shaking = await p.evaluate(() => {
+        receive({op:'vaultUnlock',error:'Wrong password, recovery key or damaged data'});
+        const input = document.getElementById('vaultOld');
+        return [document.getElementById('vaultForm').getAnimations().length,
+          document.activeElement === input, input.selectionStart, input.selectionEnd];
+      });
+      assert.deepEqual(shaking, [process.env.NEVERNOTE_WINDOWS_UI ? 0 : 1,true,0,5]);
+    }
+    assert(await p.isVisible('#vaultDialog'));
+    assert.match(await p.innerText('#vaultError'),/^Wrong password/);
+    assert.equal(await p.getAttribute('#vaultOld','aria-invalid'),'true');
+    assert(await p.isEnabled('#vaultOld'));
+    await p.evaluate(() => {
+      window.unlockAnimations = [];
+      document.addEventListener('animationstart', e => window.unlockAnimations.push(e.animationName));
+    });
     await p.fill('#vaultOld','test master password');
+    assert.equal(await p.getAttribute('#vaultOld','aria-invalid'),null);
+    assert.equal(await p.textContent('#vaultError'),'');
     await p.evaluate(()=>receive({op:'vaultUnlock',security:{encrypted:true}}));
     await p.waitForSelector('#vaultDialog',{state:'hidden'});
     await waitForWorkspaceMenus(true);
+    const unlockAnimations = await p.evaluate(() => window.unlockAnimations);
+    for (const name of ['unlockCard','unlockFade','workspaceEnter'])
+      assert.equal(unlockAnimations.includes(name), !process.env.NEVERNOTE_WINDOWS_UI, name);
+    await p.emulateMedia({reducedMotion:'no-preference'});
     assert.equal(await p.inputValue('#vaultOld'),'');
     assert(await p.isVisible('#overview'));
     assert(await p.isHidden('#notePane'));
@@ -1142,16 +1167,42 @@ const { chromium } = require('playwright'),
     await p.keyboard.press('Meta+,');
     await p.waitForSelector('#preferences');
     const themeColors = new Set();
+    const papers = {indigo:'rgb(251, 251, 255)', ocean:'rgb(245, 251, 255)', paper:'rgb(255, 250, 240)',
+      rose:'rgb(255, 247, 250)', graphite:'rgb(250, 250, 250)', frost:'rgb(251, 252, 255)'};
+    await p.evaluate(() => {
+      document.getElementById('edit').insertAdjacentHTML('beforeend',
+        '<div id="themeCheck"><pre>let x</pre><table><tr><th>Header</th><td style="background-color:#123456;color:#abcdef">Text</td></tr></table></div>');
+    });
     const contentBeforeTheme = await p.innerHTML('#edit');
-    for (const theme of ['ocean','paper','rose','graphite','indigo']) {
+    for (const theme of ['ocean','paper','rose','graphite','frost','indigo']) {
       await p.click('#theme label[data-theme=' + theme + ']');
       assert.equal(await p.evaluate(()=>window.ipc.prefs.theme), theme);
       assert.equal(await p.getAttribute('html','data-theme'), theme);
+      const palette = await p.evaluate(async () => {
+        const css = sel => getComputedStyle(document.querySelector(sel));
+        const pane = document.getElementById('notePane');
+        const transitions = pane.getAnimations().filter(a => a.transitionProperty === 'background-color');
+        await Promise.all(transitions.map(a => a.finished));
+        const bg = sel => css(sel).backgroundColor;
+        return [transitions[0]?.effect.getTiming().duration, bg('#notePane'),bg('#tagRow'),
+          bg('#bar'),bg('#sidebar'),bg('#themeCheck td'),css('#themeCheck td').color,
+          bg('#themeCheck pre'),bg('#themeCheck th')];
+      });
+      assert.deepEqual(palette.slice(0,7), [200,papers[theme],papers[theme],palette[4],palette[4],
+        'rgb(18, 52, 86)','rgb(171, 205, 239)']);
+      assert.notEqual(palette[7],papers[theme]);
+      assert.notEqual(palette[8],papers[theme]);
+      assert.deepEqual(await p.evaluate(() => {
+        const pane = getComputedStyle(document.getElementById('notePane'));
+        return [pane.borderTopLeftRadius, pane.borderTopRightRadius,
+          pane.borderBottomLeftRadius, pane.borderBottomRightRadius, getComputedStyle(document.body).backgroundColor];
+      }), ['14px','14px','0px','0px',palette[4]]);
       themeColors.add(await p.locator('#sidebar').evaluate(el=>getComputedStyle(el).backgroundColor));
       assert.equal(await p.innerHTML('#edit'),contentBeforeTheme);
       assert(await p.locator('#theme').evaluate(el=>el.scrollWidth <= el.clientWidth));
     }
-    assert.equal(themeColors.size,5);
+    assert.equal(themeColors.size,6);
+    await p.evaluate(() => document.getElementById('themeCheck').remove());
     await p.evaluate(()=>receive({op:'preferences',data:{...window.ipc.prefs,theme:'ocean'}}));
     assert(await p.isChecked('#theme input[value=ocean]'));
     await p.locator('#appearanceTab').focus();
@@ -1171,7 +1222,7 @@ const { chromium } = require('playwright'),
     await p.click('#prefClose');
     await p.evaluate(()=>window.openAbout());
     assert.equal(await p.textContent('#updatesTitle'),'Nevernote');
-    assert.equal(await p.textContent('#aboutVersion'),'0.0.8');
+    assert.equal(await p.textContent('#aboutVersion'),'0.0.9');
     assert.match(await p.textContent('#aboutBuild'),/Built 2026-12-21/);
     assert(await p.isHidden('#downloadUpdate'));
     assert.equal(await p.textContent('#updateStatus'),'');
@@ -1179,9 +1230,9 @@ const { chromium } = require('playwright'),
     assert(await p.isHidden('#preferences'));
     assert(await p.isVisible('#updatesDialog'));
     assert.equal(await p.evaluate(()=>window.last.op),'checkUpdate');
-    await p.evaluate(()=>receive({op:'updateResult',data:{newer:true,tag:'0.0.9',latest:'0.0.9',digest:'abc'}}));
+    await p.evaluate(()=>receive({op:'updateResult',data:{newer:true,tag:'0.0.10',latest:'0.0.10',digest:'abc'}}));
     await p.click('#downloadUpdate');
-    assert.equal(await p.evaluate(()=>window.last.tag),'0.0.9');
+    assert.equal(await p.evaluate(()=>window.last.tag),'0.0.10');
     assert.equal(await p.innerText('#downloadUpdate'), 'Update and Restart');
     assert(await p.isDisabled('#closeUpdates'));
     await p.evaluate(()=>receive({op:'updateResult',error:'Package verification failed.'}));
@@ -1195,7 +1246,7 @@ const { chromium } = require('playwright'),
     assert(await p.isHidden('#restartNotice'));
     assert.equal(await p.textContent('#updateStatus'),'Finish saving.');
     await p.click('#checkUpdate');
-    await p.evaluate(()=>receive({op:'updateResult',data:{latest:'0.0.8',newer:false}}));
+    await p.evaluate(()=>receive({op:'updateResult',data:{latest:'0.0.9',newer:false}}));
     assert(await p.isHidden('#downloadUpdate'));
     assert.match(await p.textContent('#updateStatus'),/up to date/);
     await p.click('#closeUpdates');
@@ -1473,6 +1524,17 @@ const { chromium } = require('playwright'),
     assert.equal(await img.evaluate((el) => getComputedStyle(el).float), 'none');
     await p.dblclick('#imageGrip');
     assert.equal((await img.boundingBox()).width, 400);
+    const beforePreview = await p.innerHTML('#edit');
+    await img.dblclick();
+    await p.waitForSelector('#imagePreview[open]');
+    await p.click('#previewIn');
+    assert.equal(await p.innerText('#previewActual'),'125%');
+    assert.equal((await p.locator('#previewImage').boundingBox()).width,500);
+    await p.keyboard.press('0');
+    assert.equal(await p.innerText('#previewActual'),'100%');
+    await p.keyboard.press('Escape');
+    await p.waitForSelector('#imagePreview',{state:'hidden'});
+    assert.equal(await p.innerHTML('#edit'),beforePreview);
     await img.click();
     await p.keyboard.press('Delete');
     assert.equal(await img.count(), 0);
@@ -1480,6 +1542,7 @@ const { chromium } = require('playwright'),
     await p.evaluate(() => document.execCommand('undo'));
     assert.equal(await img.count(), 1);
     await p.evaluate(() => window.createNote());
+    assert.match(await p.innerText('#createdAt'), /^Today at /);
     const created = await p.getAttribute('#createdAt', 'datetime');
     assert(created);
     await p.fill('#title', 'Timestamp test');
@@ -1500,12 +1563,18 @@ const { chromium } = require('playwright'),
     );
     assert.equal(await p.locator('#noteDates button, #noteDates input').count(), 0);
     const listDate = p.locator('#list small:last-child');
-    assert.equal(await listDate.innerText(), new Date(1700000000000).toLocaleDateString('en-US'));
+    assert.equal(await listDate.innerText(), new Date(1700000000000).toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}));
+    await p.evaluate(() => {
+      const day = new Date();
+      day.setDate(day.getDate()-1);
+      receive({op:'load',data:{y:{title:'Recent',text:'',tags:'',html:'',time:day.getTime()}}});
+    });
+    assert.equal(await listDate.innerText(),'Yesterday');
     for (const createdAt of [1718250720000, null]) {
       await p.evaluate(createdAt => receive({op:'load', data:{
         imported:{title:'Imported', text:'', tags:'', html:'', time:1800000000000, modifiedAt:null, createdAt}
       }}), createdAt);
-      assert.equal(await listDate.innerText(), createdAt ? new Date(createdAt).toLocaleDateString('en-US') : 'Unknown');
+      assert.equal(await listDate.innerText(), createdAt ? new Date(createdAt).toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}) : 'Unknown');
       assert(await p.locator('#modifiedAt').evaluate(el => el.parentElement.hidden));
     }
     await p.evaluate(() => {
@@ -1972,7 +2041,7 @@ const { chromium } = require('playwright'),
     await p.fill('#edit','');
     async function importFile(body, extra) {
       await p.evaluate(() => window.openMarkdownImport());
-      assert.equal(await modalAnimation(), 'none');
+      assert.equal(await modalAnimation(), 'dialogIn');
       assert(await p.isDisabled('#ok'));
       await p.evaluate(text=>window.markdownReply({name:'Reading.md',text}),body);
       assert.equal(await p.inputValue('#extraTags'), 'Evernote');

@@ -58,6 +58,13 @@
       #overview dl { gap: 8px; }
       #overview dl div { padding: 12px; }
     }
+    body:has(> :is(#notePane,#sidebarFrame):not([hidden])) {
+      --pane-radius: 14px;
+      background-color: var(--ui-rail, #f5f7fc);
+    }
+    #notePane {
+      border-radius: var(--pane-radius) var(--pane-radius) 0 0;
+    }
     main {
       display: flex;
       flex-direction: column;
@@ -157,6 +164,7 @@
       padding: 24px 18px;
       background: var(--ui-rail, #f5f7fc);
       border-right: 1px solid var(--ui-line, #e1e6f1);
+      border-top-right-radius: var(--pane-radius);
       color: var(--ui-text, #202947);
     }
     #count:hover { color: var(--ui-strong, #454aac); background: var(--ui-hover, #e9edff); }
@@ -432,6 +440,7 @@
     }
     #edit.resizingColumns, #edit.resizingColumns * { cursor: col-resize !important; }
     #edit th { background: var(--ui-hover, #eef1fc); text-align:left; }
+    #edit td { background-color: var(--ui-paper, #fbfbff); }
     #edit :is(td, th) { vertical-align: top; }
     #tablePicker {
       position: fixed;
@@ -558,7 +567,7 @@
       padding: 10px 2px;
     }
     #edit:empty:before {
-      content: 'Start writing or type / to insert a block…';
+      content: 'Start writing…';
       color: var(--ui-muted, #697693);
     }
     img {
@@ -575,13 +584,12 @@
     }
     pre {
       white-space: pre-wrap;
-      background: #f1eff6;
+      background: var(--ui-rail, #f5f7fc);
       padding: 16px;
       border-radius: 8px;
       font: 14px/1.6 monospace;
     }
     #edit pre {
-      background: #f8f8fb;
       background: color-mix(in srgb, var(--ui-accent, #5055ca) 4%, var(--ui-paper, white));
       padding-right: 44px;
     }
@@ -602,8 +610,8 @@
     #copyCode.copied svg, #copyCode.failed svg { display: none; }
     #copyCode.copied::after { content: '✓'; font-size: 17px; }
     #copyCode.failed::after { content: '!'; color: #b33544; }
-    ::highlight(note-matches) { background-color: #ffe4a0; color: #302211; }
-    ::highlight(note-current) { background-color: #ffab57; color: #291704; }
+    ::highlight(note-matches) { background-color:var(--match,var(--ui-active,#e2e8ff));color:var(--ui-text,#242942); }
+    ::highlight(note-current) { background-color:var(--ui-strong,#454eaf);color:white; }
     #editorPane {
       display: flex;
       flex-direction: column;
@@ -684,7 +692,7 @@
       to { opacity: 1; }
     }
     dialog::backdrop {
-      background: #16193366;
+      background: #16193352;
     }
     dialog input,
     textarea {
@@ -735,14 +743,14 @@
     #choices .current {
       background: var(--ui-hover, #edf1ff);
     }
-    #plus {
-      background: var(--ui-accent, #5055ca);
-      color: white;
-      font-weight: 600;
+    #bar #plus svg {
+      width: 17px;
+      height: 17px;
+      stroke: var(--ui-muted, #616e89);
     }
     #edit .panel {
       background: var(--ui-hover, #ebf3ff);
-      border-left: 4px solid #5085de;
+      border-left: 4px solid var(--ui-accent, #5055ca);
       padding: 14px 18px;
       border-radius: 6px;
       margin: 12px 0;
@@ -754,7 +762,7 @@
     #edit .panel:before {
       content: 'Info';
       display: block;
-      color: #285299;
+      color: var(--ui-strong, #454eaf);
       font-weight: 650;
       font-size: 14px;
     }
@@ -772,10 +780,10 @@
     }
     #edit .task:has(input:checked) {
       text-decoration: line-through;
-      color: #76809a;
+      color: var(--ui-muted, #616e89);
     }
     #edit a {
-      color: #424bc2;
+      color: var(--ui-accent, #5055ca);
       cursor: pointer;
       text-decoration: underline;
     }
@@ -792,7 +800,7 @@
       margin: 1em 0;
       padding-left: 16px;
       border-left: 3px solid var(--ui-focus, #808bdb);
-      color: #526080;
+      color: var(--ui-muted, #616e89);
     }
     :not(pre) > code {
       background: var(--ui-hover, #eef0ff);
@@ -810,6 +818,7 @@
       flex: 1 1 150px;
     }
     #tagRow {
+      background-color: var(--ui-paper, #fbfbff);
       position: relative;
       display: flex;
       align-items: center;
@@ -923,7 +932,7 @@
     #clearSearch:hover { background: var(--ui-active, #dce2ff); color: var(--ui-strong, #343885); }
     body:has(#winActions:not([hidden])) {padding-top:36px}
     #winActions {position:fixed;inset:0 0 auto;display:flex;align-items:center;height:36px;
-      background:var(--ui-rail,#f7f9fd);border-bottom:1px solid var(--ui-line,#dce2ef);padding:0 6px}
+      background:var(--ui-rail,#f5f7fc);border-bottom:1px solid var(--ui-line,#dce2ef);padding:0 6px}
     #winActions > * {width:82px; padding:4px; font-size:13px; background:transparent; border:0}
     #winActions > :hover {background:var(--ui-hover,#e7ebff)}
     #winFile {width:60px}
@@ -1014,6 +1023,17 @@
     #vaultDialog:not(.unlock) .unlockArt {display:none}
     #vaultDialog #winHelp {position:absolute;right:16px;top:14px;width:72px;font-size:13px}
     #vaultDialog.unlock::backdrop {background:#f5f7fc}
+    #vaultDialog.unlock.revealing::backdrop {background:transparent}
+    @media (prefers-reduced-motion:no-preference) {
+      #vaultDialog.revealing {animation:unlockFade 320ms ease-in-out both}
+      #vaultDialog.revealing #vaultForm {animation:unlockCard 220ms ease-in both}
+      body:has(#vaultDialog.revealing) > :is(#sidebarFrame,#overview,#notePane) {
+        animation:workspaceEnter 320ms cubic-bezier(.2,.75,.3,1) both;
+      }
+      @keyframes unlockFade {0%,15% {opacity:1} 100% {opacity:0}}
+      @keyframes unlockCard {to {transform:translateY(-8px) scale(.97);opacity:0}}
+      @keyframes workspaceEnter {from {transform:translateY(10px);opacity:0} to {transform:none;opacity:1}}
+    }
     #vaultDialog.unlock[open] {
       --ink:var(--ui-accent,#5055ca);
       display:flex; inset:0; margin:0; padding:20px; box-sizing:border-box;
@@ -1064,6 +1084,7 @@
     .unlock #useRecovery {color:var(--ink); background:none; border:none; padding:2px 0; font-size:13px}
     .unlock #useRecovery:hover {text-decoration:underline}
     .unlock #vaultSubmit {width:100%; padding:10px; border-radius:9px; font-weight:600}
+    #vaultDialog.unlock input[aria-invalid=true] {border-color:#b23742;outline:2px solid #b2374233}
     #vaultDialog.unlock #vaultError:empty {display:none}
     #preferences #s3Fields input {width:64%;margin:0; font-size:13px;padding:6px}
     #s3Fields button {margin-top:8px}
@@ -1486,9 +1507,76 @@
       border-radius: 0;
       white-space: pre-line;
     }
+    :root { --match: color-mix(in srgb, var(--ui-accent,#5055ca) 28%, var(--ui-paper,white)); }
+    * {
+      scrollbar-width:thin;
+      scrollbar-color:color-mix(in srgb,var(--ui-muted,#616e89) 36%,transparent) transparent;
+    }
+    :is(#list,#edit,#overview,#prefContent,#guideContent):hover {
+      scrollbar-color:color-mix(in srgb,var(--ui-muted,#616e89) 60%,transparent) transparent;
+    }
+    ::-webkit-scrollbar {width:8px;height:8px}
+    ::-webkit-scrollbar-thumb {
+      background:color-mix(in srgb,var(--ui-muted,#616e89) 40%,transparent);
+      border:2px solid transparent;background-clip:padding-box;border-radius:8px;
+    }
+    ::-webkit-scrollbar-thumb:hover {background-color:var(--ui-muted,#616e89)}
+    button:disabled {cursor:default;opacity:.55}
+    button.primary:enabled:hover {background:var(--ui-strong,#454eaf);color:white}
+    button:enabled:active {filter:brightness(.94)}
+    dialog:not(.unlock) {
+      outline:1px solid var(--ui-line,#dce2ef);
+      box-shadow:0 18px 60px #10193130,0 3px 12px #10193116;
+    }
+    @media (prefers-reduced-motion:no-preference) {
+      button {transition:background-color 120ms ease,color 120ms ease,filter 90ms ease}
+      dialog[open]:not(.unlock) {animation:dialogIn 150ms ease-out}
+      dialog[open]:not(.unlock)::backdrop {animation:confirmBackdropIn 150ms ease-out}
+    }
+    @keyframes dialogIn {from {opacity:0} to {opacity:1}}
+    #imagePreview {
+      width:min(94vw,1600px);height:92vh;max-width:96vw;max-height:94vh;
+      padding:0;overflow:hidden;
+    }
+    #imagePreview[open] {display:flex;flex-direction:column}
+    #imagePreview::backdrop {background:#0a101c99}
+    #imagePreview header {
+      padding:10px 14px;gap:6px;border-bottom:1px solid var(--ui-line);
+      background:var(--ui-rail);justify-content:center;
+    }
+    #imagePreview button {padding:5px 10px;min-width:32px}
+    #imagePreview #previewActual {min-width:66px;font-variant-numeric:tabular-nums}
+    #previewClose {margin-left:auto}
+    #previewViewport {
+      flex:1;min-height:0;position:relative;display:flex;overflow:auto;
+      overscroll-behavior:contain;user-select:none;-webkit-user-select:none;touch-action:none;
+    }
+    #previewViewport.pannable {cursor:grab}
+    #previewViewport.pannable:active {cursor:grabbing}
+    #previewImage {max-width:none;flex:none;margin:auto;object-fit:contain}
+    [data-theme="frost"] {
+      --ui-accent: #0066d6;
+      --ui-strong: #004da9;
+      --ui-focus: #4294ff;
+      --ui-rail: #eef1f6;
+      --ui-hover: #e0ebfb;
+      --ui-active: #cde2ff;
+      --ui-line: #d4dce7;
+      --ui-text: #1d2735;
+      --ui-muted: #55647a;
+      --ui-paper: #fbfcff;
+    }
+    :root[data-theme="frost"] :is(#sidebar,#prefRail,#guideRail) {
+      background:linear-gradient(155deg,#ffffff65,transparent 65%),var(--ui-rail);
+    }
+    :root[data-theme="frost"] :is(#noteFind,dialog:not(.unlock)) {
+      background-color:color-mix(in srgb,var(--ui-paper) 90%,transparent);
+      -webkit-backdrop-filter:blur(24px) saturate(135%);
+      backdrop-filter:blur(24px) saturate(135%);
+    }
     #list mark {
-      background: #ffe39b;
-      color: #302818;
+      background:var(--match,var(--ui-active,#e2e8ff));
+      color:var(--ui-text,#242942);
       border-radius: 2px;
     }
     #edit div[data-flow='true'] {
@@ -1658,7 +1746,30 @@
       opacity: 0.5;
       cursor: default;
     }
-      [data-theme="ocean"] {
+    /* Only animate palette changes, not typing, hover or formatting commands. */
+    @media (prefers-reduced-motion: no-preference) {
+      :root.switchingTheme :where(body, main, aside, dialog, #winActions, #prefRail, #guideRail,
+          #search, #railTools, #overview dl div, #noteDates, #noteFind, #bar, #bar button,
+          .tablePickerGroup, #tagRow, #tags, #pickTag, #chips button, #suggestions,
+          #codeEditor, #diagramEditor section, .diagramBar, #diagramPreview,
+          #edit pre, #edit :not(pre) > code, #edit th, #edit td, #edit a, #edit hr,
+          #edit blockquote, #edit .panel, #edit .task) {
+        transition: background-color 200ms ease, border-color 200ms ease, color 200ms ease;
+      }
+    }
+    [data-theme="indigo"] {
+      --ui-accent: #5055ca;
+      --ui-strong: #454eaf;
+      --ui-focus: #7580ed;
+      --ui-rail: #f5f7fc;
+      --ui-hover: #e9edff;
+      --ui-active: #e2e8ff;
+      --ui-line: #dce2ef;
+      --ui-text: #242942;
+      --ui-muted: #616e89;
+      --ui-paper: #fbfbff;
+    }
+    [data-theme="ocean"] {
       --ui-accent: #116aa4;
       --ui-strong: #095381;
       --ui-focus: #499cd2;
@@ -1668,7 +1779,7 @@
       --ui-line: #ccdfea;
       --ui-text: #19364b;
       --ui-muted: #50697c;
-      --ui-paper: #fafeff;
+      --ui-paper: #f5fbff;
     }
     [data-theme="paper"] {
       --ui-accent: #a05027;
@@ -1680,7 +1791,7 @@
       --ui-line: #e5d8c4;
       --ui-text: #3e342a;
       --ui-muted: #76614c;
-      --ui-paper: #fffdf7;
+      --ui-paper: #fffaf0;
     }
     [data-theme="rose"] {
       --ui-accent: #aa4169;
@@ -1692,7 +1803,7 @@
       --ui-line: #ebd5df;
       --ui-text: #412b39;
       --ui-muted: #795969;
-      --ui-paper: #fffbfc;
+      --ui-paper: #fff7fa;
     }
     [data-theme="graphite"] {
       --ui-accent: #414953;
@@ -1704,7 +1815,7 @@
       --ui-line: #d6dbe0;
       --ui-text: #24282e;
       --ui-muted: #58616c;
-      --ui-paper: #ffffff;
+      --ui-paper: #fafafa;
     }
 
     :root[data-theme="paper"] :is(#title, #overview h1, #overview h2, #preferencesTitle) {
@@ -1726,7 +1837,7 @@
       margin: 0;
       display: grid;
       gap: 8px;
-      grid-template-columns: repeat(5, minmax(0, 1fr));
+      grid-template-columns: repeat(3, minmax(0, 1fr));
     }
     #preferences #theme label {
       position: relative;
@@ -1755,10 +1866,6 @@
         linear-gradient(to right,var(--ui-rail) 37%, var(--ui-paper) 37%);
       background-repeat: no-repeat;
       box-shadow: inset 0 0 0 1px var(--ui-line);
-    }
-    #theme [data-theme="indigo"] {
-      --ui-accent:#5055ca; --ui-active:#e2e8ff; --ui-rail:#f5f7fc;
-      --ui-text:#242942; --ui-line:#dce2ef; --ui-paper:white;
     }
     #preferences #theme label:hover { border-color: var(--ui-accent); }
     #preferences #theme label:has(:checked) {
@@ -2191,6 +2298,7 @@
           <label data-theme="paper"><input type="radio" name="themeChoice" value="paper">Paper</label>
           <label data-theme="rose"><input type="radio" name="themeChoice" value="rose">Rose</label>
           <label data-theme="graphite"><input type="radio" name="themeChoice" value="graphite">Graphite</label>
+          <label data-theme="frost"><input type="radio" name="themeChoice" value="frost">Frost</label>
         </fieldset>
       </section>
       <section id="listPanel" role="tabpanel" aria-labelledby="listTab" hidden>
@@ -2410,6 +2518,16 @@
     <p id="exportReport" role="status"></p>
     <header><button id="cancelExport">Cancel</button><button id="startExport" class="primary" disabled>Export</button></header>
   </dialog>
+  <dialog id="imagePreview" aria-label="Image preview">
+    <header>
+      <button id="previewOut" aria-label="Zoom out" title="Zoom out (−)">−</button>
+      <button id="previewActual" title="Actual size">100%</button>
+      <button id="previewIn" aria-label="Zoom in" title="Zoom in (+)">+</button>
+      <button id="previewFit" title="Fit to window (0)">Fit</button>
+      <button id="previewClose" autofocus aria-label="Close preview" title="Close (Esc)">×</button>
+    </header>
+    <div id="previewViewport"><img id="previewImage" alt="" draggable="false"></div>
+  </dialog>
   <dialog id="documentation" aria-label="Nevernote Documentation">
     <div id="guideRail">
       <h2>Documentation</h2>
@@ -2447,7 +2565,7 @@
         <h3>Code, diagrams and images</h3>
         <p>Wrap inline code in single backticks. For longer snippets, choose <b>Insert → Code Block…</b> and select a language for highlighting.</p>
         <p>Choose <b>Insert → Mermaid Diagram…</b>, pick a template and edit its source beside the offline preview. For flowcharts, use Direction to change the layout. Double-click the diagram to edit it again.</p>
-        <p>Paste an image or choose <b>Insert → Image…</b>. Click an image or diagram to resize it, change text wrapping or toggle its border.</p>
+        <p>Double-click an image to preview it. Use the mouse wheel or + and − to zoom, drag to pan, and press Esc to close. Paste an image or choose <b>Insert → Image…</b>. Click an image or diagram to resize it, change text wrapping or toggle its border.</p>
       </section>
       <section id="guidePanel4" role="tabpanel" aria-labelledby="guideTab4" tabindex="0" hidden>
         <h3>Import and export</h3>

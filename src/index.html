@@ -1768,18 +1768,38 @@
       width:min(1100px,96vw); max-height:94vh;
       --diagram-line:var(--ui-line,#dce2ef);
       --diagram-muted:var(--ui-muted,#526080);
-      --diagram-height:clamp(200px,calc(85vh - 188px),610px);
+      --diagram-height:clamp(200px,calc(85vh - 194px),610px);
     }
     #modal:has(#diagramEditor) #fields {display:contents}
     #modal:has(#diagramEditor) h2 {margin:0;font-size:19px;letter-spacing:-.4px}
     #templatePicker {
-      display:flex; align-items:center; flex-wrap:wrap; gap:8px 16px; justify-self:end;
+      display:flex; align-items:center; white-space:nowrap; gap:14px; justify-self:end; max-width:100%; overflow-x:auto;
       color:var(--diagram-muted);font-size:13px;font-weight:500;
     }
     #fields #templatePicker label:not([hidden]) {display:flex;align-items:center;gap:8px;margin:0}
     #fields #templatePicker select {width:auto;margin:0;padding:6px 10px;color:var(--ui-text,#242942)}
     #diagramLayout {display:grid;place-items:center;padding:5px;color:inherit}
-    @media(max-width:860px) { #templatePicker {grid-column:1/-1;justify-self:start} }
+    #fields #diagramDirection {font-size:16px;padding:3px 6px}
+    @media(max-width:1050px) {
+      #templatePicker {gap:9px}
+      #templatePicker label > span {display:none}
+    }
+    @media(max-width:790px) {
+      #templatePicker {grid-column:1/-1}
+    }
+    #diagramAuto {width:15px;height:15px;margin:0;accent-color:var(--ui-accent)}
+    #diagramPreview {position:relative}
+    #diagramPreview .nodeTarget {position:absolute;border:none;background:transparent;padding:0;cursor:pointer}
+    #diagramPreview .nodeTarget:hover {outline:2px solid var(--ui-focus);outline-offset:2px}
+    #nodeColors {position:absolute;z-index:10;display:grid;gap:9px;padding:12px;
+      border:1px solid var(--ui-line);background:var(--ui-paper);color:var(--ui-text);font-size:12px;
+      border-radius:12px;box-shadow:0 6px 26px #0c1a3d2b}
+    #nodeColors header {display:flex;align-items:center;gap:6px}
+    #nodeName {margin-right:auto;max-width:152px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    #nodeColors header button {padding:3px 6px}
+    #nodeColors > div {display:grid;grid-template-columns:50px repeat(7,21px);gap:5px;align-items:center}
+    #nodeColors > div :is(button,input) {width:21px;height:21px;padding:0;margin:0;border:1px solid #7f889a66;border-radius:6px;cursor:pointer}
+    #nodeColors > div button:hover {outline:2px solid var(--ui-focus)}
     #diagramEditor {
       grid-column:1/-1;display:grid;grid-template-columns:var(--source-size,43fr) 14px minmax(0,57fr);
       height:calc(var(--diagram-height) + 44px);
@@ -1874,7 +1894,6 @@
     }
     @media (max-width: 680px) {
       #modal[open]:has(#diagramEditor) {--diagram-height:max(270px,52vh);padding:14px;gap:10px}
-      #templatePicker {grid-column:1/-1;justify-self:start}
       #modal:has(#diagramEditor) h2 {grid-column:1/-1}
       #diagramStatus {grid-column:1/-1}
       #modal:has(#diagramEditor) > header {grid-column:1/-1}
@@ -1911,7 +1930,6 @@
     :root[data-theme="dark"] :is(.hljs-title,.hljs-string), :root[data-theme="dark"] ::highlight(live-string) {color:#95ccff}
     :root[data-theme="dark"] :is(.hljs-number,.hljs-built_in), :root[data-theme="dark"] ::highlight(live-number) {color:#ffba91}
     :root[data-theme="dark"] .hljs-comment {color:#a2afc1}
-    :root[data-theme="dark"] :is(#diagramPreview,[data-flow] img,#previewImage) {background:#fff}
     :root[data-theme="dark"] .unlock #vaultForm, :root[data-theme="dark"] .unlockBoard article {background:var(--ui-paper)}
     :root[data-theme="dark"] #vaultDialog.unlock {background:radial-gradient(ellipse at top,#303b58,#151821)}
     #theme label[data-theme="system"]::before {background:linear-gradient(115deg,#eef1f6 50%,#252932 50%)}
@@ -2787,7 +2805,7 @@
         <p>Choose <b>More text styles</b> for alignment, indentation, superscript, subscript, quotes, horizontal rules and emoji. In narrow windows, look under <b>•••</b>.</p>
         <p>To copy text formatting, place the cursor in styled text, choose <b>Format painter</b> and drag across the destination text. Press Esc to cancel.</p>
         <p>Text and background colors each have a palette with seven recent colors. Choose <b>Default text color</b> or <b>Clear background</b> to reset just that color.</p>
-        <p>Choose <b>Insert → Mermaid Diagram…</b>, pick a template and edit its source beside the offline preview. For flowcharts, use Direction to change the layout. Double-click the diagram to edit it again.</p>
+        <p>Choose <b>Insert → Mermaid Diagram…</b>, pick a template and edit its source beside the offline preview. Diagrams follow the app theme. Choose Classic or Hand-drawn. For flowcharts, use Direction to change the layout, enable Auto colors or click a preview node to customize its fill, border and text. Double-click the diagram to edit it again.</p>
         <p>Double-click an image to preview it. Use the mouse wheel or + and − to zoom, drag to pan, and press Esc to close. Paste an image or choose <b>Insert → Image…</b>. Click an image or diagram to resize it, change text wrapping or toggle its border.</p>
       </section>
       <section id="guidePanel4" role="tabpanel" aria-labelledby="guideTab4" tabindex="0" hidden>

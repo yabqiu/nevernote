@@ -5,7 +5,7 @@ const { chromium } = require('playwright'),
   const b = await chromium.launch({ channel: 'chrome' });
   try {
     const p = await b.newPage();
-    await p.evaluate(() => { window.appVersion = '0.1.0'; window.buildTime = '2026-12-21 12:00:00 CST'; });
+    await p.evaluate(() => { window.appVersion = '0.1.1'; window.buildTime = '2026-12-21 12:00:00 CST'; });
     p.setDefaultTimeout(3000);
     p.on('pageerror', console.error);
     await p.evaluate(
@@ -570,7 +570,7 @@ const { chromium } = require('playwright'),
     assert.equal(await p.locator('#lang option[value="php"]').count(),1);
     for (const [name,source,keyword] of [
       ['Dockerfile','# build\nFROM alpine:3.20\nRUN echo hi','FROM'],
-      ['CMakeLists.txt','cmake_minimum_required(VERSION 3.20)\nproject(Test)','cmake_minimum_required'],
+      ['CMakeLists','cmake_minimum_required(VERSION 3.20)\nproject(Test)','cmake_minimum_required'],
     ]) {
       await p.fill('#source',source);
       await p.waitForFunction(name=>document.querySelector('#codeDetection').textContent==='Detected: '+name,name);
@@ -656,7 +656,7 @@ const { chromium } = require('playwright'),
     assert.equal(await p.locator('#foldCode').count(),0);
     const fullSource = await p.textContent('#edit pre');
     assert.equal(await p.locator('#codeLabel option[value="php-template"]').count(),0);
-    for (const name of ['Dockerfile','CMakeLists.txt']) {
+    for (const name of ['Dockerfile','CMakeLists']) {
       await p.selectOption('#codeLabel',{label:name});
       assert.equal(await p.textContent('#edit pre'),fullSource);
     }
@@ -1475,7 +1475,7 @@ const { chromium } = require('playwright'),
     await p.click('#prefClose');
     await p.evaluate(()=>window.openAbout());
     assert.equal(await p.textContent('#updatesTitle'),'Nevernote');
-    assert.equal(await p.textContent('#aboutVersion'),'0.1.0');
+    assert.equal(await p.textContent('#aboutVersion'),'0.1.1');
     assert.match(await p.textContent('#aboutBuild'),/Built 2026-12-21/);
     assert(await p.isHidden('#downloadUpdate'));
     assert.equal(await p.textContent('#updateStatus'),'');
@@ -1483,9 +1483,9 @@ const { chromium } = require('playwright'),
     assert(await p.isHidden('#preferences'));
     assert(await p.isVisible('#updatesDialog'));
     assert.equal(await p.evaluate(()=>window.last.op),'checkUpdate');
-    await p.evaluate(()=>receive({op:'updateResult',data:{newer:true,tag:'0.1.1',latest:'0.1.1',digest:'abc'}}));
+    await p.evaluate(()=>receive({op:'updateResult',data:{newer:true,tag:'0.1.2',latest:'0.1.2',digest:'abc'}}));
     await p.click('#downloadUpdate');
-    assert.equal(await p.evaluate(()=>window.last.tag),'0.1.1');
+    assert.equal(await p.evaluate(()=>window.last.tag),'0.1.2');
     assert.equal(await p.innerText('#downloadUpdate'), 'Update and Restart');
     assert(await p.isDisabled('#closeUpdates'));
     await p.evaluate(()=>receive({op:'updateResult',error:'Package verification failed.'}));
@@ -1499,7 +1499,7 @@ const { chromium } = require('playwright'),
     assert(await p.isHidden('#restartNotice'));
     assert.equal(await p.textContent('#updateStatus'),'Finish saving.');
     await p.click('#checkUpdate');
-    await p.evaluate(()=>receive({op:'updateResult',data:{latest:'0.1.0',newer:false}}));
+    await p.evaluate(()=>receive({op:'updateResult',data:{latest:'0.1.1',newer:false}}));
     assert(await p.isHidden('#downloadUpdate'));
     assert.match(await p.textContent('#updateStatus'),/up to date/);
     await p.click('#closeUpdates');
@@ -1933,7 +1933,40 @@ const { chromium } = require('playwright'),
     await p.click('#edit');
     await p.click('#flow');
     assert.equal(await p.inputValue('#diagramTemplate'),'Flowchart');
+    await p.waitForSelector('#ok:enabled');
+    assert(await p.isChecked('#diagramAuto'));
     const initialFlow = await p.inputValue('#steps');
+    assert.equal(await p.inputValue('#diagramLook'),'handDrawn');
+    assert.match(initialFlow,/look: handDrawn/);
+    const waitDiagram = () => p.waitForSelector('#ok:enabled');
+    await waitDiagram();
+    const previousTheme = await p.evaluate(()=>document.documentElement.dataset.theme);
+    await p.evaluate(()=>document.documentElement.dataset.theme='ocean');
+    await waitDiagram();
+    await p.selectOption('#diagramLook','handDrawn');
+    await waitDiagram();
+    assert(await p.isChecked('#diagramAuto'));
+    await waitDiagram();
+    assert.match(await p.inputValue('#steps'),/style A fill:#cdeaff/);
+    await p.click('#zoomIn');
+    const nodeA = '.nodeTarget[title="Set colors for A"]';
+    await p.click(nodeA);
+    await p.click('#nodeColors button[title="Fill #ffe4e6"]');
+    await waitDiagram();
+    await p.evaluate(()=>document.documentElement.dataset.theme='paper');
+    await waitDiagram();
+    assert.match(await p.inputValue('#steps'),/style A fill:#ffe4e6/);
+    await p.click(nodeA);
+    await p.click('#resetNode');
+    await waitDiagram();
+    assert.match(await p.inputValue('#steps'),/style A fill:#ffdfc4/);
+    await p.uncheck('#diagramAuto');
+    await waitDiagram();
+    assert.doesNotMatch(await p.inputValue('#steps'),/style A /);
+    await p.click('#zoomFit');
+    await p.evaluate(t=>document.documentElement.dataset.theme=t,previousTheme);
+    await p.fill('#steps',initialFlow);
+    await waitDiagram();
     const diagramDivider = p.locator('#diagramSplit');
     const splitBox = await diagramDivider.boundingBox();
     const splitX = splitBox.x + splitBox.width / 2, splitY = splitBox.y + 60;
@@ -1989,6 +2022,8 @@ const { chromium } = require('playwright'),
     await p.fill('#steps',initialFlow);
     for (const name of ['Simple flowchart','Sequence diagram','Class diagram','State diagram','ER diagram','Gantt chart','Pie chart','Flowchart']) {
       await p.selectOption('#diagramTemplate',name);
+      assert.equal(await p.inputValue('#diagramLook'),'handDrawn',name);
+      assert.equal(await p.isChecked('#diagramAuto'), /flowchart/i.test(name));
       assert.equal(await p.textContent('#diagramHighlight'),await p.inputValue('#steps'));
       assert(await p.locator('#diagramHighlight .hljs-keyword').count(), name);
       assert.equal(await p.isVisible('#diagramDirection'), /flowchart/i.test(name));
@@ -2038,15 +2073,18 @@ const { chromium } = require('playwright'),
     await p.selectOption('#diagramTemplate','Pie chart');
     assert.equal(await p.inputValue('#steps'),'pie\n    "Test" : 1');
     await p.selectOption('#diagramTemplate','Current diagram');
-    assert.equal(await p.inputValue('#steps'), `flowchart TD
-    A([Draft article]) --> B[Peer review]
-    B --> C{Decision}
-    C -->|Approve| D([Publish])
-    C -->|Request changes| E[Revise draft]
-    E --> B
-    C -->|Reject| F([Archive])`);
+    assert.equal(await p.inputValue('#steps'),initialFlow);
+    assert.equal(await p.inputValue('#diagramLook'),'handDrawn');
     await p.click('#cancel');
     const graph = charts.first().locator('img');
+    const savedSource = await charts.first().locator('.mermaidSource').textContent();
+    for (const theme of ['dark','ocean',previousTheme]) {
+      const old = await graph.getAttribute('src');
+      if (await p.evaluate(()=>document.documentElement.dataset.theme) === theme) continue;
+      await p.evaluate(t=>document.documentElement.dataset.theme=t,theme);
+      await p.waitForFunction(old=>document.querySelector('#edit [data-flow] img').src !== old,old);
+      assert.equal(await charts.first().locator('.mermaidSource').textContent(),savedSource);
+    }
     await graph.hover();
     assert(await p.isHidden('#imageFrame'));
     await graph.click();

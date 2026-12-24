@@ -16,13 +16,14 @@ function canonicalLanguage(language) {
     case 'php-template': return 'php';
     case 'docker':
     case 'dockerfile': return 'dockerfile';
+    case 'cmakelists':
     case 'cmakelists.txt':
     case 'cmake': return 'cmake';
     default: return language;
   }
 }
 
-const languageLabel = lang => lang === 'cmake' ? 'CMakeLists.txt' : lang === 'dockerfile' ? 'Dockerfile' : lang;
+const languageLabel = lang => lang === 'cmake' ? 'CMakeLists' : lang === 'dockerfile' ? 'Dockerfile' : lang;
 
 export function codeLanguage(pre) {
   const code = pre.querySelector('code');

@@ -4,7 +4,7 @@ A local-first notebook for macOS and Windows built with Rust, Tao, Wry and SQLit
 
 Open **Help → Documentation** for the offline user guide.
 
-![Nevernote in the Frost theme showing a photo import workflow with a Mermaid diagram, highlighted Python code, a checklist and tags](assets/Nevernote-intro.png)
+![Nevernote in the Frost theme showing a photo import workflow with an automatically colored hand-drawn Mermaid diagram, highlighted Python code, a checklist and tags](assets/Nevernote-intro.png)
 
 ## Editor menus
 

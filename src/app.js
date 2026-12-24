@@ -18,7 +18,7 @@ import { setupFind } from './find-note.js';
 import { formatReply } from './format-code.js';
 import { importMarkdown } from './markdown-import.js';
 import { tableTools } from './tables.js';
-import { prepareFlow, diagramDialog } from './mermaid-editor.js';
+import { prepareFlow, diagramDialog, refreshDiagrams, editorHTML } from './mermaid-editor.js';
 import { matchesTags, parseSearch, searchResult } from './search.js';
 import { imageResize, imageCaret } from './images.js';
 import { setupBackup } from './backup.js';
@@ -395,6 +395,7 @@ function select(k, refresh = true) {
   $('blocks').hidden = true;
   // Older releases stored rendered HTML alongside optional Markdown.
   edit.innerHTML = sanitize(n.html || marked.parse(n.markdown || ''));
+  refreshDiagrams();
   updateStats(n.text ?? edit.innerText, true);
   edit.scrollTop = 0;
   noteFade?.cancel();
@@ -568,7 +569,7 @@ function save(event) {
     title: $('title').value,
     tags: tagEditor.value(),
     text: titleOnly ? previous.text : edit.innerText.replaceAll(String.fromCharCode(8203), ''),
-    html: titleOnly ? previous.html : edit.innerHTML.replaceAll('</code>\u200b', '</code>'),
+    html: titleOnly ? previous.html : editorHTML(edit).replaceAll('</code>\u200b', '</code>'),
     time: Date.now(),
   };
   if (!titleOnly) updateStats(notes[id].text);

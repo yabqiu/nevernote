@@ -1,3 +1,4 @@
+import { diagramStyles, newDiagramSource, themedSource } from './diagram-style.js';
 import mermaid from 'mermaid';
 import { paintMermaid } from './mermaid-highlight.js';
 
@@ -247,6 +248,47 @@ function imageUrl(svg) {
   return 'data:image/svg+xml;base64,' + btoa(binary);
 }
 
+async function renderDiagram(source) {
+  const {svg} = await mermaid.render('nnDiagram' + ++serial, themedSource(source));
+  if (document.documentElement.dataset.theme !== 'dark') return svg;
+  const root = new DOMParser().parseFromString(svg,'image/svg+xml').documentElement;
+  root.style.backgroundColor = getComputedStyle(document.documentElement).getPropertyValue('--ui-paper').trim();
+  return new XMLSerializer().serializeToString(root);
+}
+
+// A theme change is local presentation. Preserve the original embedded SVG on save.
+const originals = new WeakMap();
+export function editorHTML(edit) {
+  const images = edit.querySelectorAll('[data-flow] img');
+  if (!Array.from(images).some(img=>originals.has(img))) return edit.innerHTML;
+  const copy = edit.cloneNode(true);
+  copy.querySelectorAll('[data-flow] img').forEach((img,i)=>{
+    if (originals.has(images[i])) img.src = originals.get(images[i]);
+  });
+  return copy.innerHTML;
+}
+let revision = 0;
+export async function refreshDiagrams() {
+  const current = ++revision;
+  for (const chart of document.querySelectorAll('#edit [data-flow]')) {
+    const img = chart.querySelector('img'), source = chart.querySelector('.mermaidSource')?.textContent;
+    if (!img || !source || !img.isConnected) continue;
+    try {
+      const svg = await renderDiagram(source);
+      if (current !== revision) return;
+      if (!img.isConnected) continue;
+      if (!originals.has(img)) originals.set(img,img.src);
+      img.src = imageUrl(spaceGanttDates(svg));
+    } catch { /* Keep the embedded image for unsupported legacy syntax. */ }
+  }
+}
+function watchTheme(callback) {
+  const observer = new MutationObserver(callback);
+  observer.observe(document.documentElement,{attributeFilter:['data-theme']});
+  return observer;
+}
+watchTheme(refreshDiagrams);
+
 export function diagramDialog(chart, dialog, apply, prefs) {
   let revision = 0,
     timer,
@@ -261,16 +303,24 @@ export function diagramDialog(chart, dialog, apply, prefs) {
           <rect x="3" y="4" width="18" height="16" rx="3"/><path/>
         </svg>
       </button>
-      <label>Template <select id="diagramTemplate"></select></label>
-      <label>Direction
-        <select id="diagramDirection">
-          <option value="TD">↓ Top to bottom</option>
-          <option value="LR">→ Left to right</option>
-          <option value="RL">← Right to left</option>
-          <option value="BT">↑ Bottom to top</option>
+      <label><span>Template</span> <select aria-label="Template" id="diagramTemplate"></select></label>
+      <label><span>Direction</span>
+        <select aria-label="Direction" id="diagramDirection">
+          <option value="TD" aria-label="Top to bottom">↓</option>
+          <option value="LR" aria-label="Left to right">→</option>
+          <option value="RL" aria-label="Right to left">←</option>
+          <option value="BT" aria-label="Bottom to top">↑</option>
         </select>
       </label>
+      <label><span>Style</span> <select aria-label="Style" id="diagramLook">
+        <option value="classic">Classic</option>
+        <option value="handDrawn">Hand-drawn</option>
+      </select></label>
+      <label><input type="checkbox" id="diagramAuto"> Auto colors</label>
     </div>
+    <section id="nodeColors" hidden aria-label="Node colors">
+      <header><strong id="nodeName"></strong><button id="resetNode">Reset</button><button id="closeNode" aria-label="Close colors">×</button></header>
+    </section>
     <div id="diagramEditor">
       <section>
         <div class="diagramBar"><label for="steps">Mermaid source</label></div>
@@ -315,6 +365,7 @@ export function diagramDialog(chart, dialog, apply, prefs) {
     preview = document.getElementById('diagramPreview'),
     status = document.getElementById('diagramStatus');
   const split = setupSplit(prefs);
+  const styles = diagramStyles(field,preview,update);
   const lines = document.getElementById('diagramLines');
   const layer = document.getElementById('diagramHighlight');
   function syncScroll() {
@@ -350,7 +401,8 @@ export function diagramDialog(chart, dialog, apply, prefs) {
     field.setRangeText((old ? '' : ' ') + direction.value, end - old.length, end, 'preserve');
     update(0);
   };
-  const drafts = new Map(Object.entries(templates));
+  const drafts = new Map(Object.entries(templates).map(([name, source]) =>
+    [name, chart ? source : newDiagramSource(source)]));
   let active = chart ? 'Current diagram' : 'Flowchart';
   if (chart) {
     drafts.set(active, sourceOf(chart));
@@ -371,6 +423,7 @@ export function diagramDialog(chart, dialog, apply, prefs) {
     const version = ++revision,
       source = field.value;
     const header = flowHeader();
+    styles.sync(!!header);
     direction.parentElement.hidden = !header;
     const current = header?.[1]?.toUpperCase();
     direction.value = !current || current === 'TB' ? 'TD' : current;
@@ -392,16 +445,19 @@ export function diagramDialog(chart, dialog, apply, prefs) {
     }
     timer = setTimeout(async () => {
       try {
-        const { svg } = await mermaid.render('nnDiagram' + ++serial, source);
+        const svg = await renderDiagram(source);
         if (version !== revision) return;
+        const styled = styles.prepare(svg,!!header);
+        if (!styled) return;
         const image = new Image();
         image.alt = 'Mermaid diagram';
         image.draggable = false;
-        image.src = imageUrl(spaceGanttDates(svg));
+        image.src = imageUrl(spaceGanttDates(styled));
         await image.decode();
         if (version !== revision) return;
         rendered = { source, image };
         preview.replaceChildren(image);
+        styles.mount(image);
         status.className = 'ready';
         status.textContent = 'Rendered offline';
         ok.disabled = false;
@@ -413,10 +469,13 @@ export function diagramDialog(chart, dialog, apply, prefs) {
       }
     }, delay);
   }
+  const themeObserver = watchTheme(() => update(0));
   field.oninput = () => update(250);
   modal.addEventListener(
     'close',
     () => {
+      themeObserver.disconnect();
+      styles.dispose();
       split.disconnect();
       clearTimeout(timer);
       revision++;

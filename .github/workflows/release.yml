@@ -1,0 +1,137 @@
+name: Windows build
+on:
+  push:
+    branches: [codex/publish-0102]
+permissions:
+  contents: read
+env:
+  CARGO_PROFILE_RELEASE_LTO: 'false'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+  CARGO_BUILD_JOBS: '3'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_TERM_COLOR: never
+jobs:
+  build:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: windows-006-${{ github.run_id }}
+          restore-keys: windows-006-
+      - name: Prepare native dependencies
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          if (!(Get-Command nasm -ErrorAction SilentlyContinue)) { choco install nasm -y --no-progress }
+          "C:\Program Files\NASM" >> $env:GITHUB_PATH
+      - name: Build portable ZIP
+        run: |
+          $env:CARGO_PROFILE_RELEASE_LTO = 'false'
+          try {
+            ./package-windows.ps1 2>&1 | Tee-Object build.log
+          } catch {
+            Get-Content build.log -Tail 28 | ForEach-Object { Write-Host "::error::$_" }
+            throw
+          }
+      - name: Test extracted Windows application
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'Nevernote portable'
+          Expand-Archive dist/Nevernote-0.1.2-windows-x64-portable.zip $dir
+          $exe = Join-Path $dir 'Nevernote.exe'
+          if ((Get-FileHash $exe).Hash -ne (Get-FileHash target/release/nevernote.exe).Hash) { throw 'EXE mismatch' }
+          $runtime = Get-ChildItem "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application\*\msedgewebview2.exe" -ErrorAction SilentlyContinue
+          if (!$runtime) {
+            Invoke-WebRequest -UseBasicParsing 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile "$dir/webview.exe"
+            $sig = Get-AuthenticodeSignature "$dir/webview.exe"
+            if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'Microsoft Corporation') { throw 'Runtime signature' }
+            Start-Process "$dir/webview.exe" -ArgumentList '/silent','/install' -Wait
+          }
+          Add-Type -AssemblyName UIAutomationClient
+          Add-Type -AssemblyName UIAutomationTypes
+          $proc = Start-Process $exe -WorkingDirectory $dir -PassThru
+          try {
+            $ok = $false
+            for ($i=0;$i -lt 35;$i++) {
+              Start-Sleep 1
+              $proc.Refresh()
+              if ($proc.HasExited) { throw "EXE exited with code $($proc.ExitCode)" }
+              if (!$proc.MainWindowHandle) { continue }
+              $ui = [System.Windows.Automation.AutomationElement]::FromHandle($proc.MainWindowHandle)
+              $items = $ui.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+              $names = @($items | ForEach-Object { $_.Current.Name })
+              if ($names -contains 'Notes overview' -and $names -contains 'Settings' -and (Test-Path "$env:USERPROFILE\.nevernote\nevernote.db")) {
+                $ok = $true
+                break
+              }
+            }
+            if (!$ok) { throw "Startup failed: $($proc.MainWindowTitle) $($names -join ' ')" }
+          } catch {
+            Write-Host "::error::$_"
+            throw
+          } finally {
+            if (!$proc.HasExited) { $proc.CloseMainWindow() | Out-Null }
+          }
+      - uses: actions/cache/save@v4
+        if: failure()
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: windows-006-${{ github.run_id }}-retry
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-portable
+          path: dist/*windows*.zip*
+          retention-days: 3
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-portable
+          path: dist
+      - name: Verify packages and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum -c Nevernote-0.1.2-macos-arm64.zip.sha256 && sha256sum -c Nevernote-0.1.2-windows-x64-portable.zip.sha256)
+          cat > notes.md <<'NOTES'
+          ## What's new
+          - Select a search result to jump to the first matching passage, including text that spans formatting changes.
+          - Zoom the editor with Cmd/Ctrl and + or −. Reset with Cmd/Ctrl+0. Zoom does not change saved formatting.
+          - Use Tab and Shift+Tab to indent and outdent code, including multiple selected lines. Choose a code block font size in Settings → Editor.
+          - Body text now defaults to 16 px. Tables follow the body size, and H1, H2 and H3 default to 28, 24 and 20 px.
+          - Hover over a sidebar note and click the three dots to open it in a new window, export it or move it to Trash.
+          - Copy Markdown or HTML source directly from Export without choosing a folder. Images are embedded and attachments are listed by name.
+
+          ## Installing 0.1.2
+          Back up your database before upgrading. In Nevernote 0.0.8 or later, check for updates in About Nevernote and choose Update and Restart. For earlier versions, install manually.
+
+          - **macOS Apple Silicon** — Quit Nevernote, extract the ZIP and replace Nevernote.app in a writable Applications folder. The app is ad-hoc signed and not notarized by Apple.
+          - **Windows x64 portable** — Quit Nevernote, extract the ZIP to a writable folder and run Nevernote.exe. Microsoft Edge WebView2 Runtime is required.
+
+          SHA-256 checksum files are included for both packages.
+          NOTES
+          test "$(git rev-parse '0.1.2^{commit}')" = "$(git rev-parse HEAD^)"
+          gh release create 0.1.2 --verify-tag --latest --title 'Nevernote 0.1.2' --notes-file notes.md dist/Nevernote-0.1.2-*.zip dist/Nevernote-0.1.2-*.sha256
+          mkdir verified
+          gh release download 0.1.2 -D verified
+          (cd verified && sha256sum -c *.sha256)
+          for f in dist/Nevernote-0.1.2-*; do cmp "$f" "verified/$(basename "$f")"; done

@@ -12,6 +12,7 @@ mod desktop;
 mod export;
 mod window_memory;
 mod formatter;
+mod https;
 mod import_images;
 mod s3;
 mod storage;

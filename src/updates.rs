@@ -1,3 +1,4 @@
+use crate::https::fetch;
 use crate::vault::Result;
 use semver::Version;
 use serde_json::{Value, json};
@@ -13,41 +14,6 @@ fn platform() -> &'static str {
         ("windows", "x86_64") => "windows-x64-portable",
         _ => "",
     }
-}
-
-fn fetch(url: &str, limit: usize) -> Result<Vec<u8>> {
-    #[cfg(target_os = "macos")]
-    let mut cmd = Command::new("/usr/bin/curl");
-    #[cfg(windows)]
-    let mut cmd = {
-        use std::os::windows::process::CommandExt;
-        let root = std::env::var_os("SystemRoot").ok_or("Windows system directory unavailable.")?;
-        let mut c = Command::new(Path::new(&root).join("System32/curl.exe"));
-        c.creation_flags(0x08000000);
-        c
-    };
-    let out = cmd
-        .args([
-            "-q",
-            "-fsSL",
-            "--proto",
-            "=https",
-            "--connect-timeout",
-            "10",
-            "--max-time",
-            "120",
-            "--max-filesize",
-        ])
-        .arg(limit.to_string())
-        .arg(url)
-        .output()?;
-    if !out.status.success() || out.stdout.len() > limit {
-        return Err(
-            "Could not retrieve the release from GitHub. Check your connection and try again."
-                .into(),
-        );
-    }
-    Ok(out.stdout)
 }
 
 fn inspect(release: &Value, current: &str, platform: &str) -> Result<Value> {

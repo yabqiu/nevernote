@@ -80,6 +80,19 @@ fn resource(markdown: &Path, reference: &str) -> Option<String> {
             STANDARD.encode(b)
         ));
     }
+    image_data(&b)
+}
+
+pub fn download(url: &str) -> Result<String, &'static str> {
+    if !url.starts_with("https://") || url.chars().any(char::is_control) {
+        return Err("Enter an HTTPS image URL.");
+    }
+    let bytes = crate::https::fetch(url, 20 * 1024 * 1024)
+        .map_err(|_| "Download failed. Check the link and the 20 MB size limit.")?;
+    image_data(&bytes).ok_or("Use a direct link to a PNG, JPEG, GIF or WebP image.")
+}
+
+fn image_data(b: &[u8]) -> Option<String> {
     let ty = if b.starts_with(b"\x89PNG\r\n\x1a\n") {
         "png"
     } else if b.starts_with(&[255, 216, 255]) {

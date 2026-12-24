@@ -232,7 +232,7 @@ export function tableTools(edit, dialog) {
   }
   document.addEventListener('selectionchange', updateTrigger);
   edit.addEventListener('focus', updateTrigger);
-  trigger.onclick = () => {
+  trigger.onclick = event => {
     if (!tools.hidden) {
       closeMenu();
       if (edit.contains(active)) focus(active);
@@ -240,7 +240,7 @@ export function tableTools(edit, dialog) {
     }
     const cell = current();
     if (!cell) return;
-    const rect = trigger.getBoundingClientRect();
+    const rect = event.currentTarget.getBoundingClientRect();
     openMenu(cell, rect.left, rect.bottom + 6);
     trigger.setAttribute('aria-expanded', 'true');
   };

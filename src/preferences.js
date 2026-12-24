@@ -4,6 +4,11 @@ const defaults = {
   sortNotes: 'recent',
   showPreview: true,
   showDate: true,
+  showStats: true,
+  codeNumbers: false,
+  wrapCode: true,
+  toolbarMode: 'auto',
+  floatingToolbar: true,
   defaultImportTags: 'Evernote',
   editorFont: 'system-ui',
   editorSize: '17',
@@ -11,7 +16,7 @@ const defaults = {
 };
 
 export function preferences(send, render, sync, restoreSidebar) {
-  let sidebar, mermaidLayout;
+  let sidebar, mermaidLayout, recentColors = {};
   const panel = $('preferences'),
     status = $('prefStatus');
   const sort = $('sortNotes'), listSort = $('listSort');
@@ -22,7 +27,12 @@ export function preferences(send, render, sync, restoreSidebar) {
   };
   let importTags = defaults.defaultImportTags;
   let themeTimer;
+  const dark = matchMedia('(prefers-color-scheme: dark)');
+  dark.addEventListener('change', () => {
+    if ($('theme').querySelector(':checked').value === 'system') applyTheme('system');
+  });
   function applyTheme(theme) {
+    if (theme === 'system') theme = dark.matches ? 'dark' : 'frost';
     const root = document.documentElement;
     if (root.dataset.theme === theme) return;
     if (root.dataset.theme && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
@@ -44,6 +54,15 @@ export function preferences(send, render, sync, restoreSidebar) {
       else if (el.type === 'text') el.value = typeof value === 'string' ? value : fallback;
       else el.value = Array.from(el.options).some((o) => o.value === value) ? value : fallback;
     }
+    $('notePane').classList.toggle('codeNumbers', $('codeNumbers').checked);
+    $('notePane').classList.toggle('noCodeWrap', !$('wrapCode').checked);
+    const mode = $('toolbarMode').value;
+    $('floatingPref').hidden = mode === 'selection';
+    $('toolbarHint').textContent = {
+      auto: 'Show tools while editing. Scroll to read or press Esc to hide them.',
+      always: 'Keep the toolbar above the note title, even while reading.',
+      selection: 'Keep dates visible and show quick formatting tools only when text is selected.',
+    }[mode];
     importTags = $('defaultImportTags').value;
     listSort.value = sort.value;
     document.body.classList.toggle('hidePreview', !$('showPreview').checked);
@@ -55,7 +74,7 @@ export function preferences(send, render, sync, restoreSidebar) {
     render();
   }
   function values() {
-    const prefs = {sidebar, mermaidLayout};
+    const prefs = {sidebar, mermaidLayout, recentColors};
     for (const id of Object.keys(defaults)) {
       const el = $(id);
       if (id === 'theme') prefs.theme = el.querySelector(':checked').value;
@@ -103,6 +122,13 @@ export function preferences(send, render, sync, restoreSidebar) {
   };
   $('sync').onclick = sync;
   return {
+    get recentColors() { return recentColors; },
+    rememberColor(key, value) {
+      const list = recentColors[key] || [];
+      if (list[0] === value) return;
+      recentColors[key] = [value, ...list.filter(c => c !== value)].slice(0,7);
+      send('setPreferences', { prefs: values() });
+    },
     get mermaidLayout() { return mermaidLayout; },
     saveMermaidLayout(layout) {
       mermaidLayout = layout;
@@ -119,6 +145,10 @@ export function preferences(send, render, sync, restoreSidebar) {
         return;
       }
       if (op === 'preferences') {
+        for (const key of ['color','highlightColor']) {
+          const list = data?.recentColors?.[key];
+          recentColors[key] = Array.isArray(list) ? list.filter(c => /^#[a-f0-9]{6}$/i.test(c)).slice(0,7) : [];
+        }
         sidebar = data?.sidebar;
         mermaidLayout = data?.mermaidLayout;
         restoreSidebar(sidebar);

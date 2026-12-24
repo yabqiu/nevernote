@@ -1,5 +1,6 @@
+import { toast } from './feedback.js';
 // Keep resize controls outside contenteditable so notes store only size and wrapping.
-export function imageResize(edit, save) {
+export function imageResize(edit, save, openMedia, dialog) {
   const frame = document.getElementById('imageFrame');
   const grip = document.getElementById('imageGrip');
   const label = document.getElementById('imageDimensions');
@@ -23,6 +24,58 @@ export function imageResize(edit, save) {
     position();
     save();
   };
+  const open = document.getElementById('mediaOpen');
+  const large = document.getElementById('diagramLarge');
+  const caption = document.getElementById('imageCaption');
+  large.onclick = () => {
+    const target = image;
+    hide();
+    if (target && edit.contains(target)) openMedia(target);
+  };
+  caption.onclick = () => {
+    const photo = image;
+    const wrapper = photo.closest('[data-photo]');
+    const existing = wrapper?.querySelector('[data-caption]');
+    hide();
+    dialog('Image caption', '<input id="captionText" aria-label="Caption" placeholder="Add a caption…" autofocus>', () => {
+      if (!edit.contains(photo)) return;
+      const value = input.value.trim();
+      if (!value && wrapper) {
+        if (wrapper.dataset.wrap) photo.dataset.wrap = wrapper.dataset.wrap;
+        wrapper.replaceWith(photo);
+      } else if (value) {
+        const container = wrapper || document.createElement('span');
+        if (!wrapper) {
+          container.dataset.photo = '';
+          container.contentEditable = 'false';
+          if (photo.dataset.wrap) container.dataset.wrap = photo.dataset.wrap;
+          delete photo.dataset.wrap;
+          photo.replaceWith(container);
+          container.append(photo);
+        }
+        const label = existing || document.createElement('span');
+        label.dataset.caption = '';
+        label.textContent = value;
+        if (!existing) container.append(label);
+      }
+      save();
+      if (value || wrapper) toast(value ? 'Caption saved' : 'Caption removed');
+    }, 'Save');
+    const input = document.getElementById('captionText');
+    input.value = existing?.textContent || '';
+    input.onkeydown = e => {
+      if (e.key === 'Enter' && !e.isComposing) {
+        e.preventDefault();
+        document.getElementById('ok').click();
+      }
+    };
+  };
+  open.onclick = () => {
+    const target = item?.matches('[data-flow]') ? item : image;
+    hide();
+    if (target && edit.contains(target)) openMedia(target);
+  };
+  document.getElementById('mediaReset').onclick = () => grip.ondblclick();
   let image, item, drag;
   const observer = new ResizeObserver(position);
   function hide() {
@@ -54,7 +107,12 @@ export function imageResize(edit, save) {
       (top - layout.offsetHeight - 6 >= view.top
         ? top - layout.offsetHeight - 6
         : Math.min(top + 6, view.bottom - layout.offsetHeight)) + 'px';
-    frame.classList.toggle('rightDiagram', item !== image && item.dataset.wrap === 'right');
+    const rightDiagram = item.matches('[data-flow]') && item.dataset.wrap === 'right';
+    frame.classList.toggle('rightDiagram',rightDiagram);
+    opposite.style.left = rightDiagram ? '100%' : '0%';
+    opposite.style.cursor = rightDiagram ? 'nwse-resize' : 'nesw-resize';
+    opposite.dataset.direction = rightDiagram ? 'se' : 'sw';
+    grip.dataset.direction = rightDiagram ? 'sw' : 'se';
     border.setAttribute('aria-pressed', String(image.hasAttribute('data-border')));
     for (const button of layout.querySelectorAll('[data-wrap]'))
       button.setAttribute(
@@ -74,7 +132,15 @@ export function imageResize(edit, save) {
     hide();
     if (e.button !== 0 || e.target.tagName !== 'IMG' || !edit.contains(e.target)) return;
     image = e.target;
-    item = image.closest('[data-flow]') || image;
+    item = image.closest('[data-flow],[data-photo]') || image;
+    const diagram = item.matches('[data-flow]');
+    large.hidden = !diagram;
+    caption.hidden = diagram;
+    layout.style.maxWidth = edit.clientWidth + 'px';
+    open.title = diagram ? 'Edit Mermaid diagram' : 'Preview image';
+    open.setAttribute('aria-label',open.title);
+    open.querySelector('circle').style.display = diagram ? 'none' : '';
+    open.querySelector('path').setAttribute('d',diagram ? 'M4 18l1-5L17 1l4 4L9 17zM14 4l4 4' : 'm14 13 6 6M7 8h6m-3-3v6');
     observer.observe(image);
     observer.observe(edit);
     position();
@@ -85,19 +151,41 @@ export function imageResize(edit, save) {
   edit.addEventListener('scroll', position);
   window.addEventListener('resize', position);
   edit.addEventListener('input', hide);
-  grip.onpointerdown = (e) => {
-    if (e.button !== 0 || !image) return;
+  function addPoint(direction, x, y, cursor) {
+    const point = document.createElement('span');
+    point.className = 'resizePoint';
+    point.dataset.direction = direction;
+    point.style.cssText = 'left:'+x+'%;top:'+y+'%;cursor:'+cursor+'-resize';
+    point.title = grip.title;
+    point.ondblclick = () => grip.ondblclick();
+    frame.append(point);
+    return point;
+  }
+  const opposite = addPoint('sw',0,100,'nesw');
+  addPoint('nw',0,0,'nwse');
+  addPoint('n',50,0,'ns');
+  addPoint('ne',100,0,'nesw');
+  addPoint('e',100,50,'ew');
+  addPoint('w',0,50,'ew');
+  addPoint('s',50,100,'ns');
+  frame.onpointerdown = e => {
+    if (e.button !== 0 || !image || !e.target.matches('.resizePoint')) return;
     e.preventDefault();
-    grip.setPointerCapture(e.pointerId);
-    // A centered diagram grows on both sides. Right floats use a left handle.
-    const scale =
-      item === image || item.dataset.wrap === 'left' ? 1 : item.dataset.wrap === 'right' ? -1 : 2;
-    drag = { x: e.clientX, width: image.getBoundingClientRect().width, scale };
+    e.target.setPointerCapture(e.pointerId);
+    const {width,height} = image.getBoundingClientRect();
+    const centered = item.matches('[data-flow]') && !item.dataset.wrap;
+    const dir = e.target.dataset.direction;
+    drag = {x:e.clientX,y:e.clientY,width,ratio:width/height,
+      horizontal: (dir.includes('w') ? -1 : dir.includes('e') ? 1 : 0) * (centered ? 2 : 1),
+      vertical: dir.includes('n') ? -1 : dir.includes('s') ? 1 : 0};
   };
-  grip.onpointermove = (e) => {
-    if (drag) resize(drag.width + (e.clientX - drag.x) * drag.scale);
+  frame.onpointermove = e => {
+    if (!drag) return;
+    const dx = (e.clientX-drag.x)*drag.horizontal;
+    const dy = (e.clientY-drag.y)*drag.vertical;
+    resize(drag.width + (Math.abs(dx) >= Math.abs(dy) ? dx : dy*drag.ratio));
   };
-  grip.onlostpointercapture = () => {
+  frame.onlostpointercapture = () => {
     if (!drag) return;
     drag = null;
     if (image && edit.contains(image)) save();

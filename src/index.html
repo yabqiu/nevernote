@@ -69,7 +69,8 @@
       display: flex;
       flex-direction: column;
       gap: 12px;
-      padding: 24px;
+      --note-inset: 24px;
+      padding: 10px var(--note-inset) var(--note-inset);
       min-width: 0;
       flex: 1;
       background: var(--ui-paper, #ffffff);
@@ -226,7 +227,7 @@
       text-align: left;
       padding: 16px 14px;
       border: none;
-      border-bottom: 1px solid var(--ui-line, #e1e6f1);
+      border-bottom: 1px solid color-mix(in srgb,var(--ui-line) 35%,transparent);
       background: transparent;
     }
     #list button:hover {
@@ -275,6 +276,7 @@
     }
     /* Both rows contribute to the same grid track so focus never moves the title. */
     #noteTop {
+      margin-inline: calc(16px - var(--note-inset));
       display: grid;
       grid-template-columns: minmax(0, 1fr);
       align-items: center;
@@ -285,7 +287,7 @@
     }
     #noteTop #bar[hidden] {
       display: flex !important;
-      visibility: hidden;
+      opacity:0;visibility:hidden;pointer-events:none;
     }
     #bar:not([hidden]) + header {
       visibility: hidden;
@@ -328,7 +330,8 @@
       background: transparent;
     }
     #title::placeholder {
-      color: var(--ui-muted, #737e94);
+      color: currentColor;
+      opacity: .35;
     }
     :focus-visible {
       outline: 2px solid var(--ui-focus, #7580ed);
@@ -336,14 +339,6 @@
     }
     #edit {
       caret-color: var(--ui-accent, #5055ca);
-    }
-    nav {
-      background: var(--ui-rail, #f7f9fd);
-      border-radius: 10px;
-      padding: 4px 7px;
-    }
-    nav button:hover {
-      background: var(--ui-hover, #e7ebff);
     }
     #winActions #winHelp {width:62px}
     #documentation {width:min(800px,95vw);padding:0;overflow:hidden}
@@ -362,8 +357,7 @@
     #unlink {margin-right:auto;color:var(--ui-strong,#454eaf)}
     #bar button[aria-pressed="true"] {
       background: var(--ui-hover, #e7ebff);
-      color: var(--ui-strong, #454eaf);
-      box-shadow: inset 0 0 0 1px var(--ui-accent, #5055ca);
+      color:var(--ui-accent,#5055ca);
     }
     #size {
       font-variant-numeric: tabular-nums;
@@ -499,15 +493,6 @@
       border-radius: 6px;
       padding: 0 0 4px;
     }
-    .ink input {
-      opacity: 0;
-      position: absolute;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-      cursor: pointer;
-      padding: 0;
-    }
     .ink:after {
       content: '';
       position: absolute;
@@ -521,7 +506,7 @@
     }
     @media (max-width: 760px) {
       main {
-        padding: 16px;
+        --note-inset: 16px;
       }
     }
     dialog {
@@ -545,26 +530,68 @@
       padding: 4px;
     }
     #title {
-      font: 700 28px system-ui;
-      letter-spacing: -1px;
+      position: absolute;
+      inset: 0;
+      height: 100%;
+      resize: none;
+      outline: none;
+      margin: 0;
+      caret-color: var(--ui-accent, #5055ca);
     }
     #tags {
       color: var(--ui-strong, #454eaf);
     }
-    nav {
-      border: 1px solid var(--ui-line, #e5e9f3);
+    #bar {
+      position:relative;justify-self:start;width:max-content;max-width:100%;
+      flex-wrap:nowrap;gap:13px;height:36px;padding:3px 6px;
+      background:var(--ui-rail,#f7f9fd);border-radius:8px;
+      box-shadow:0 1px 4px #15254a09;
     }
-    nav > * {
-      padding: 4px 6px;
-      border: none;
-      background: transparent;
-      font-size: 13px;
+    @supports (background:color-mix(in srgb, white, transparent)) {
+      #bar, #blocks #findBlock {background-color:color-mix(in srgb,var(--ui-rail,#f7f9fd) 85%,transparent)}
+    }
+    @media (prefers-reduced-motion:no-preference) {
+      #noteTop #bar {transition:opacity 150ms ease-out,background-color 200ms ease}
+      #noteTop #bar[hidden] {transition:opacity 120ms ease-in,visibility 0s 120ms,background-color 200ms ease}
+      #bar[hidden] + header #noteDates {animation:toolsIn 150ms 80ms ease-out backwards}
+    }
+    .toolGroup {display:flex;align-items:center;gap:2px;flex:none;position:relative}
+    #bar > .toolGroup + .toolGroup::before {
+      content:"";position:absolute;left:-7px;width:1px;height:16px;background:var(--ui-line,#dce2ef);
+    }
+    #bar :where(button,select,.listPicker) {
+      padding:4px 6px;border:none;background:transparent;font-size:13px;border-radius:6px;
+    }
+    #bar :is(#heading,#size) {height:29px}
+    #bar :is(button:enabled,select,.listPicker):hover,
+    #bar button[aria-expanded=true] {
+      background:var(--ui-hover,#e7ebff);color:var(--ui-strong,#454eaf);
+    }
+    #bar #moreTools {margin-left:auto;flex:none}
+    #extraTools {
+      position:absolute;right:0;top:calc(100% + 6px);z-index:45;display:grid;justify-items:start;
+      width:max-content;max-height:0;overflow:hidden;visibility:hidden;
+      background:var(--ui-paper,#fff);border-radius:10px;
+      box-shadow:0 0 0 1px var(--ui-line,#dce2ef),0 8px 24px #15254a20;
+    }
+    #bar:not([hidden]) #moreTools[aria-expanded=true] + #extraTools {
+      visibility:visible;max-height:min(55vh,340px);overflow:auto;padding:4px 8px;
+    }
+    #extraTools .toolGroup {margin:4px 0;position:static}
+    #extraTools .toolGroup + .toolGroup::before {
+      content:"";position:absolute;left:8px;right:8px;transform:translateY(-19px);
+      height:1px;background:var(--ui-line,#dce2ef);
+    }
+    @media (prefers-reduced-motion:no-preference) {
+      #moreTools[aria-expanded=true] + #extraTools {animation:toolsIn 120ms ease-out}
+      #bar :is(button,select,.ink,.listPicker) {transition:background-color 120ms,color 120ms}
+      @keyframes toolsIn {from {opacity:0} to {opacity:1}}
     }
     #edit {
       outline: none;
       font: 17px/1.75 system-ui;
       overflow-wrap: anywhere;
-      padding: 10px 2px;
+      padding: 0 2px 10px;
     }
     #edit:empty:before {
       content: 'Start writing…';
@@ -591,11 +618,23 @@
     }
     #edit pre {
       background: color-mix(in srgb, var(--ui-accent, #5055ca) 4%, var(--ui-paper, white));
-      padding-right: 44px;
+      padding: 12px 16px;
+      overflow:auto;
     }
+    .noCodeWrap #edit pre {white-space:pre;overflow-wrap:normal}
+    .codeNumbers #edit pre {padding-left:56px}
+    #lineGutter > div {border-radius:8px 0 0 8px;position:fixed;pointer-events:none;overflow:hidden;width:44px;z-index:1;
+      background:color-mix(in srgb,var(--ui-accent) 4%,var(--ui-paper));color:var(--ui-muted);
+      font:12px/22.4px ui-monospace,monospace;text-align:right;user-select:none}
+    #lineGutter span {position:absolute;right:0}
+    #codeTools {position:fixed;display:flex;align-items:center;z-index:5;gap:3px;width:max-content;
+      border-radius:7px;color:var(--ui-muted);font:12px system-ui;
+      background:color-mix(in srgb,var(--ui-accent) 4%,var(--ui-paper))}
+    #codeLabel {min-width:0;font:inherit;color:inherit;
+      background:transparent;border:0;padding:3px 4px;field-sizing:content}
+    #codeLabel:hover {background:var(--ui-hover);color:var(--ui-strong)}
     #copyCode {
-      position: fixed;
-      z-index: 5;
+      flex:none;
       display: grid;
       place-items: center;
       width: 28px;
@@ -694,6 +733,9 @@
     dialog::backdrop {
       background: #16193352;
     }
+    #modal[data-kind="image"] label {display:block;font-weight:500}
+    #modal[data-kind="image"] input {display:block;margin-top:6px;font-weight:400}
+    #imageMessage {font-size:13px;line-height:1.45;margin-bottom:14px;color:var(--ui-muted)}
     dialog input,
     textarea {
       width: 100%;
@@ -715,10 +757,54 @@
       box-shadow: 0 10px 38px #24336224;
       padding: 8px;
     }
+    #selectionTools {
+      position:fixed;z-index:40;display:flex;align-items:center;gap:2px;padding:4px;
+      background:var(--ui-paper);color:var(--ui-text);border:1px solid var(--ui-line);
+      border-radius:10px;box-shadow:0 5px 20px #17235221,0 1px 3px #17235210;
+      max-width:calc(100vw - 16px);overflow:auto;
+    }
+    #selectionTools button {border:none;background:transparent;padding:0;display:grid;place-items:center;
+      flex:none;width:29px;height:29px;font-size:13px;border-radius:6px}
+    #selectionTools .ink {display:flex;padding-bottom:4px}
+    #selectionTools svg {width:17px;height:17px;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;fill:none}
+    #selectionTools button:is(:hover,[aria-pressed=true],[aria-expanded=true]) {color:var(--ui-strong);background:var(--ui-hover)}
+    #selectionTools button:nth-child(5),#selectionTools button:last-child {margin-left:5px}
+    @media (prefers-reduced-motion:no-preference) {
+      #selectionTools:not([hidden]) {animation:toolsIn 100ms ease-out}
+    }
+    #bar .ink {padding:0 0 4px}
+    #stylePanel {
+      position:fixed; z-index:55; width:min(238px,95vw); max-height:calc(100vh - 16px); overflow:auto;
+      padding:9px; border:1px solid var(--ui-line); border-radius:12px; background:var(--ui-paper);
+      box-shadow:0 8px 28px #15254a20; color:var(--ui-text); font-size:13px;
+    }
+    #stylePanel button {
+      padding:6px 8px; border:0; background:transparent; display:flex; align-items:center;
+      text-align:left; width:100%; gap:9px; min-height:30px;
+    }
+    #stylePanel button:is(:hover,:focus-visible,[aria-pressed=true]) {
+      color:var(--ui-strong); background:var(--ui-hover);
+    }
+    #stylePanel .paletteTitle {margin:4px 6px 8px;color:var(--ui-muted);font-size:12px;font-weight:600}
+    .colorGrid {display:grid;grid-template-columns:repeat(7,1fr);gap:2px;margin:0 0 8px}
+    #stylePanel .colorGrid button {padding:4px;justify-content:center}
+    .colorGrid button:before {
+      content:"";width:21px;height:21px;border-radius:6px;background:var(--swatch);
+      box-shadow:inset 0 0 0 1px #0002;
+    }
+    .colorGrid button[aria-pressed=true]:before {outline:2px solid var(--ui-accent);outline-offset:1px}
+    #stylePanel .styleRow {display:flex;gap:3px;border-bottom:1px solid var(--ui-line);padding-bottom:6px;margin-bottom:5px}
+    #stylePanel .styleRow button {justify-content:center;font-size:15px}
+    #stylePanel svg {width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+    #stylePanel .emojiGrid {display:grid;grid-template-columns:repeat(6,1fr)}
+    #stylePanel .emojiGrid button {padding:4px;justify-content:center;font-size:19px}
+    #edit.paintFormat {cursor:copy}
     #blocks input {
+      background:var(--ui-rail,#f5f7fc);color:var(--ui-text,#242942);border-color:var(--ui-line,#dce2ef);
       width: 100%;
       margin-bottom: 6px;
     }
+    #findBlock::placeholder {color:var(--ui-muted,#616e89);opacity:1}
     #choices {
       max-height: min(290px, 45vh);
       overflow: auto;
@@ -809,14 +895,24 @@
       padding: 2px 4px;
     }
     #titleRow {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      flex-wrap: wrap;
+      position: relative;
+      margin-top: -2px;
+      max-height: max(31px, 25vh);
+      flex: none;
+      overflow: hidden;
     }
-    #titleRow #title {
-      flex: 1 1 150px;
+    #titleRow #title, #titleMeasure {
+      font: 600 24px/31px system-ui;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      padding: 0 2px;
     }
+    #titleMeasure {
+      min-height: 31px;
+      visibility: hidden;
+      user-select: none;
+    }
+    #edit > :first-child { margin-block-start: 0; }
     #tagRow {
       background-color: var(--ui-paper, #fbfbff);
       position: relative;
@@ -912,10 +1008,20 @@
     :is(#suggestions, #searchTags) [aria-selected='true'] {
       background: var(--ui-hover, #f1f3fa);
     }
-    #searchBox { position: relative; }
+    #searchBox { position: relative; container-type:inline-size }
+    #searchBox svg,#searchHint {position:absolute;top:50%;transform:translateY(-50%);pointer-events:none;color:var(--ui-muted)}
+    #searchBox svg {left:10px;width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round}
+    #searchHint {right:10px;font:500 11px system-ui;opacity:.85}
+    #search:not(:placeholder-shown) ~ #searchHint,#search:focus ~ #searchHint {display:none}
+    @container (max-width:215px) { #searchHint {font-size:10px} }
+    @container (max-width:190px) { #searchHint {display:none} }
+    @container (max-width:152px) { #searchBox svg {display:none} #searchBox #search {padding-left:7px} }
+    #noteStats {margin-left:auto;font-size:12px;color:var(--ui-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex-shrink:0;max-width:46%}
+    #tagRow {container-type:inline-size}
+    @container (max-width:340px) { #noteStats { max-width:34% } }
     #search {
       width: 100%;
-      padding-right: 34px;
+      padding:9px 32px;
       background-color: transparent;
     }
     #search::placeholder { color: var(--ui-muted, #616e89); opacity: 1; }
@@ -1097,6 +1203,9 @@
     #vaultDialog.unlock #vaultError:empty {display:none}
     #preferences #s3Fields input {width:64%;margin:0; font-size:13px;padding:6px}
     #s3Fields button {margin-top:8px}
+    #actionToast {position:fixed;bottom:60px;left:50%;transform:translateX(-50%);z-index:60;
+      border-radius:10px;background:var(--ui-text);color:var(--ui-paper);font:500 13px system-ui;
+      padding:8px 14px;pointer-events:none;box-shadow:0 3px 16px #14233c20}
     #syncToast {
       position:fixed; right:18px; bottom:44px; z-index:1000; pointer-events:none;
       width:min(320px,80vw); padding:12px 16px; border-radius:10px; font-size:13px;
@@ -1189,6 +1298,7 @@
     }
     :is(#prefContent, #guideContent) section { flex: 1; }
     :is(#prefContent, #guideContent) h3 { font-size: 19px; margin: 0 32px 8px 0; }
+    #prefContent #toolbarHint {margin:8px 0 16px}
     #prefContent p { color: var(--ui-muted, #616e89); margin: 0 0 20px; font-size: 13px; }
     :is(#prefContent, #guideContent) :is(#prefClose, #guideClose) { position: absolute; right: 14px; top: 12px; }
     :is(#prefContent, #guideContent) :is(#prefClose, #guideClose):hover { background: var(--ui-hover, #ecf0fb); }
@@ -1268,6 +1378,12 @@
     #edit > :is(p, div, ul, ol, blockquote, table) {
       line-height: var(--editor-spacing, 1.75);
     }
+    #edit :is(ul,ol) :is(ul,ol) {
+      margin-block: 0;
+      padding-inline-start: 2em;
+    }
+    #edit :is(ul,ol) ol:not([type]) { list-style-type: lower-alpha; }
+    #edit :is(ul,ol) :is(ul,ol) ol:not([type]) { list-style-type: lower-roman; }
     #edit:has(> br, > :is(span, a, b, i, u, strong, em, font, code) br),
     #edit :is(p, div, li, td, th, blockquote):has(br) {
       line-height: 1.3;
@@ -1297,13 +1413,13 @@
       }
     }
     #edit div[data-flow][data-wrap='left'],
-    #edit img[data-wrap='left'] {
+    #edit :is(img,[data-photo])[data-wrap='left'] {
       float: left;
       margin: 4px 18px 10px 0;
       max-width: 65%;
     }
     #edit div[data-flow][data-wrap='right'],
-    #edit img[data-wrap='right'] {
+    #edit :is(img,[data-photo])[data-wrap='right'] {
       float: right;
       margin: 4px 0 10px 18px;
       max-width: 65%;
@@ -1319,8 +1435,9 @@
       border-radius: 9px;
       box-shadow: 0 3px 12px #24336222;
     }
+    #imageLayout {max-width:calc(100vw - 16px);overflow:auto}
     #imageLayout button {
-      padding: 5px 7px;
+      padding: 5px;
       border: 0;
       display: flex;
       color: var(--ui-muted, #445270);
@@ -1330,12 +1447,12 @@
       color: var(--ui-strong, #454eaf);
     }
     #imageLayout svg {
-      width: 21px;
-      height: 18px;
+      width: 19px;
+      height: 17px;
       stroke: currentColor;
       fill: none;
       stroke-linecap: round;
-      stroke-width: 1.6;
+      stroke-width: 1.8;
     }
     #edit img[data-border],
     #imageFrame {
@@ -1351,7 +1468,7 @@
       outline: 2px solid var(--ui-accent, #5055ca);
       z-index: 2;
     }
-    #imageGrip {
+    .resizePoint {
       position: absolute;
       right: -5px;
       bottom: -5px;
@@ -1366,6 +1483,10 @@
       touch-action: none;
       box-shadow: 0 1px 4px #19286544;
     }
+    .resizePoint:not(#imageGrip) {width:11px;height:11px;right:auto;bottom:auto;transform:translate(-50%,-50%);border-radius:50%}
+    #edit [data-photo] {display:inline-block;max-width:100%;vertical-align:middle;line-height:1}
+    #edit [data-photo] img {display:block}
+    #edit [data-caption] {display:block;width:0;min-width:100%;font:13px/1.45 system-ui;color:var(--ui-muted);text-align:center;margin-top:5px;overflow-wrap:anywhere}
     #imageFrame.rightDiagram #imageGrip {
       left: -5px;
       right: auto;
@@ -1383,8 +1504,8 @@
       white-space: nowrap;
     }
     #bar svg {
-      width: 19px;
-      height: 19px;
+      width: 17px;
+      height: 17px;
       display: block;
       fill: none;
       stroke: currentColor;
@@ -1406,21 +1527,8 @@
       gap: 4px;
       cursor: pointer;
       border-radius: 7px;
-      border-left: 1px solid var(--ui-line, #dce2ef);
     }
-    .tablePickerGroup {
-      display: inline-flex;
-      align-items: center;
-      padding: 0;
-      background: var(--ui-paper, white);
-      border-radius: 7px;
-      box-shadow: inset 0 0 0 1px var(--ui-line, #dce2ef);
-    }
-    .tablePickerGroup > button {
-      border: none;
-      padding: 4px 6px;
-      background: transparent;
-    }
+    .tablePickerGroup {display:inline-flex;align-items:center}
     #bar #tableActions {
       min-width: 19px;
       padding: 0 5px 0 3px;
@@ -1786,6 +1894,28 @@
         transition: background-color 200ms ease, border-color 200ms ease, color 200ms ease;
       }
     }
+    [data-theme="dark"] {
+      --ui-accent:#718cf0; --ui-strong:#b2c6ff; --ui-focus:#9cb4ff;
+      --ui-rail:#1d2028; --ui-paper:#252932; --ui-hover:#333b4d; --ui-active:#384970;
+      --ui-line:#414858; --ui-text:#e5e9f2; --ui-muted:#acb6ca;
+      color-scheme:dark;
+    }
+    :root[data-theme="dark"] .primary {background:#425bb5;color:white}
+    :root[data-theme="dark"] button.primary:enabled:hover {background:#536dcc}
+    :root[data-theme="dark"] ::highlight(note-current) {color:#151821}
+    :root[data-theme="dark"] #edit .panel.warning {background:#443324}
+    :root[data-theme="dark"] #edit .warning:before {color:#ffc27c}
+    :root[data-theme="dark"] #diagramHighlight .hljs-arrow {color:#7adecd}
+    :root[data-theme="dark"] ::highlight(live-comment) {color:#a2afc1}
+    :root[data-theme="dark"] :is(.hljs-type,.hljs-keyword), :root[data-theme="dark"] ::highlight(live-keyword) {color:#d4a6ff}
+    :root[data-theme="dark"] :is(.hljs-title,.hljs-string), :root[data-theme="dark"] ::highlight(live-string) {color:#95ccff}
+    :root[data-theme="dark"] :is(.hljs-number,.hljs-built_in), :root[data-theme="dark"] ::highlight(live-number) {color:#ffba91}
+    :root[data-theme="dark"] .hljs-comment {color:#a2afc1}
+    :root[data-theme="dark"] :is(#diagramPreview,[data-flow] img,#previewImage) {background:#fff}
+    :root[data-theme="dark"] .unlock #vaultForm, :root[data-theme="dark"] .unlockBoard article {background:var(--ui-paper)}
+    :root[data-theme="dark"] #vaultDialog.unlock {background:radial-gradient(ellipse at top,#303b58,#151821)}
+    #theme label[data-theme="system"]::before {background:linear-gradient(115deg,#eef1f6 50%,#252932 50%)}
+    dialog:not(#vaultDialog)::backdrop {backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px)}
     [data-theme="indigo"] {
       --ui-accent: #5055ca;
       --ui-strong: #454eaf;
@@ -1847,7 +1977,7 @@
       --ui-paper: #fafafa;
     }
 
-    :root[data-theme="paper"] :is(#title, #overview h1, #overview h2, #preferencesTitle) {
+    :root[data-theme="paper"] :is(#overview h1, #overview h2, #preferencesTitle) {
       font-family: Georgia, serif;
       letter-spacing: normal;
     }
@@ -1866,7 +1996,7 @@
       margin: 0;
       display: grid;
       gap: 8px;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
+      grid-template-columns: repeat(4, minmax(0, 1fr));
     }
     #preferences #theme label {
       position: relative;
@@ -1912,6 +2042,7 @@
     }
     #theme label:has(:focus-visible) { outline: 2px dashed var(--ui-accent); outline-offset: 3px; }
   </style>
+  <div id="actionToast" role="status" hidden></div>
   <div id="syncToast" hidden role="status"><span id="syncLabel"></span><progress id="syncMeter" aria-label="Sync progress"></progress></div>
   <div id="winActions" hidden>
     <select id="winFile" aria-label="File">
@@ -1931,6 +2062,7 @@
   <div id="sidebarFrame" hidden>
   <aside id="sidebar" hidden>
     <div id="searchBox">
+    <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.8"/><path d="m15 15 6 6"/></svg>
     <input
       id="search"
       role="combobox"
@@ -1946,6 +2078,7 @@
       placeholder="Search notes"
     />
     <button id="clearSearch" title="Clear search" aria-label="Clear search">×</button>
+    <kbd id="searchHint" aria-hidden="true"></kbd>
     <div id="searchTags" role="listbox" aria-label="Matching tags" hidden></div>
     </div>
     <header id="listHeader">
@@ -1987,97 +2120,117 @@
   <main id="notePane">
     <div id="noteTop">
       <nav id="bar" hidden aria-label="Formatting">
-        <button id="plus" aria-label="Insert block" title="Insert block (/)">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14" /></svg>
-        </button>
-        <select id="heading" aria-label="Paragraph style">
-          <option value="p">Body</option>
-          <option value="h1">H1</option>
-          <option value="h2">H2</option>
-          <option value="h3">H3</option>
-        </select>
-        <button data-c="bold" aria-label="Bold" aria-pressed="false"><strong style="font: bold 14px system-ui">B</strong></button
-        ><button data-c="italic" aria-label="Italic" aria-pressed="false"><i>I</i></button><button data-c="underline" aria-label="Underline" aria-pressed="false"><u>U</u></button>
-        <button data-c="strikeThrough" aria-label="Strikethrough" aria-pressed="false"><s>S</s></button>
-        <select id="size" title="Font size" aria-label="Font size"></select>
-        <label class="ink" title="Text color" style="--ink: #242942"
-          ><svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M4 21 12 3l8 18M7 15h10" stroke-width="2.4" /></svg
-          ><input type="color" id="color" value="#242942" aria-label="Text color"
-        /></label>
-        <label class="ink" title="Text background color" style="--ink: #ffe185"
-          ><svg viewBox="0 0 24 24" aria-hidden="true">
-            <path
-              d="m8 13 10-10 4 4-10 10-4-4Zm0 0-3 3 4 4 3-3M6 17l-4 4h5l1-2"
-              stroke-width="2"
-            /></svg
-          ><input
-            type="color"
-            id="highlightColor"
-            value="#ffe185"
-            aria-label="Text background color"
-        /></label>
-        <button id="checkboxTool" title="Checkbox" aria-label="Checkbox">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="m7 12 3 3 7-7"/></svg>
-        </button>
-        <span class="listPicker" title="List style">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M9 5h12M9 12h12M9 19h12" />
-            <g class="dots" stroke-width="3"><path d="M3.5 5h.1M3.5 12h.1M3.5 19h.1" /></g>
-            <path
-              class="numbers"
-              stroke-width="1.5"
-              d="M2 3l2-1v5M2 11q2-3 3 0l-3 3h3M2 18h3l-2 1.5q4 1.5-1 2.5"
-            />
-          </svg>
-          <svg class="chevron" viewBox="0 0 12 12" aria-hidden="true">
-            <path d="m2 4 4 4 4-4" />
-          </svg>
-          <select id="listStyle" aria-label="List style" title="List style">
-            <option value="">List</option>
-            <option value="ul">Bulleted list</option>
-            <option value="ol">Numbered list</option>
-          </select></span
-        >
-        <button id="webLink" aria-label="Insert or edit link" aria-pressed="false">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.8 1.8M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.8-1.8"/>
-          </svg>
-        </button>
-        <span class="tablePickerGroup">
-          <button id="table" aria-controls="tablePicker" aria-expanded="false" title="Table" aria-label="Table">
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <rect x="2.5" y="3.5" width="19" height="17" rx="2" />
-              <path d="M3 9h18M3 15h18M9 9v11" />
-            </svg>
+        <div class="toolGroup" role="group" aria-label="Insert">
+          <button id="plus" aria-label="Insert block" title="Insert block (/)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14" /></svg>
           </button>
-          <button id="tableActions" aria-label="Table actions" aria-controls="tableTools"
-            aria-expanded="false" title="Place the cursor in a table to edit it" disabled>
+        </div>
+        <div class="toolGroup" role="group" aria-label="Typography">
+          <select id="heading" aria-label="Paragraph style">
+            <option value="p">Body</option>
+            <option value="h1">H1</option>
+            <option value="h2">H2</option>
+            <option value="h3">H3</option>
+          </select>
+          <select id="size" title="Font size" aria-label="Font size"></select>
+        </div>
+        <div class="toolGroup" role="group" aria-label="Formatting">
+          <button data-c="bold" aria-label="Bold" aria-pressed="false"><strong style="font: bold 14px system-ui">B</strong></button
+          ><button data-c="italic" aria-label="Italic" aria-pressed="false"><i>I</i></button><button data-c="underline" aria-label="Underline" aria-pressed="false"><u>U</u></button>
+          <button data-c="strikeThrough" aria-label="Strikethrough" aria-pressed="false"><s>S</s></button>
+          <button id="inlineCode" title="Inline code" aria-label="Inline code" aria-pressed="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 6-6 6 6 6m8-12 6 6-6 6"/></svg>
+          </button>
+          <button id="textTools" title="More text styles" aria-label="More text styles" aria-expanded="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h13M9.5 5v14M6 19h7m1-7 4 4 4-4"/></svg>
+          </button>
+        </div>
+        <div class="toolGroup" role="group" aria-label="Colors">
+          <button class="ink" id="textInk" title="Text color" aria-label="Text color" aria-expanded="false" style="--ink:#242942">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21 12 3l8 18M7 15h10" stroke-width="2.4"/></svg>
+          </button>
+          <button class="ink" id="backInk" title="Background color" aria-label="Background color" aria-expanded="false" style="--ink:#ffe185">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 13 10-10 4 4-10 10-4-4Zm0 0-3 3 4 4 3-3M6 17l-4 4h5l1-2" stroke-width="2"/></svg>
+          </button>
+          <input hidden type="color" id="color" value="#242942" aria-label="Custom text color"/>
+          <input hidden type="color" id="highlightColor" value="#ffe185" aria-label="Custom background color"/>
+        </div>
+        <div class="toolGroup" role="group" aria-label="Lists">
+          <button id="checkboxTool" title="Checkbox" aria-label="Checkbox">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="m7 12 3 3 7-7"/></svg>
+          </button>
+          <span class="listPicker" title="List style">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M9 5h12M9 12h12M9 19h12" />
+              <g class="dots" stroke-width="3"><path d="M3.5 5h.1M3.5 12h.1M3.5 19h.1" /></g>
+              <path
+                class="numbers"
+                stroke-width="1.5"
+                d="M2 3l2-1v5M2 11q2-3 3 0l-3 3h3M2 18h3l-2 1.5q4 1.5-1 2.5"
+              />
+            </svg>
             <svg class="chevron" viewBox="0 0 12 12" aria-hidden="true">
               <path d="m2 4 4 4 4-4" />
             </svg>
+            <select id="listStyle" aria-label="List style" title="List style">
+              <option value="">List</option>
+              <option value="ul">Bulleted list</option>
+              <option value="ol">Numbered list</option>
+              <optgroup label="List level" disabled>
+                <option value="indent">Increase indent (Tab)</option>
+                <option value="outdent">Decrease indent (Shift+Tab)</option>
+              </optgroup>
+            </select></span
+          >
+        </div>
+        <div class="toolGroup" role="group" aria-label="Content">
+          <button id="webLink" aria-label="Insert or edit link" aria-pressed="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.8 1.8M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.8-1.8"/>
+            </svg>
           </button>
-        </span>
-        <button id="image" title="Image" aria-label="Image">
+          <span class="tablePickerGroup">
+            <button id="table" aria-controls="tablePicker" aria-expanded="false" title="Table" aria-label="Table">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="2.5" y="3.5" width="19" height="17" rx="2" />
+                <path d="M3 9h18M3 15h18M9 9v11" />
+              </svg>
+            </button>
+            <button id="tableActions" aria-label="Table actions" aria-controls="tableTools"
+              aria-expanded="false" title="Place the cursor in a table to edit it" disabled>
+              <svg class="chevron" viewBox="0 0 12 12" aria-hidden="true">
+                <path d="m2 4 4 4 4-4" />
+              </svg>
+            </button>
+          </span>
+          <button id="image" title="Image" aria-label="Image">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="3" y="3" width="18" height="18" rx="2.5" />
+              <circle cx="8" cy="8" r="1.6" />
+              <path d="m3 18 5-5 3 3 5-6 5 6" />
+            </svg>
+          </button>
+          <button id="code" title="Code block" aria-label="Code block">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="m6.5 7-5 5 5 5M17.5 7l5 5-5 5M14 4l-4 16" />
+            </svg>
+          </button>
+          <button id="flow" title="Mermaid diagram" aria-label="Mermaid diagram">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="8" y="2" width="8" height="6" rx="1.3" />
+              <path d="M12 8v4M5 16v-4h14v4" />
+              <rect x="2" y="16" width="6" height="6" rx="1.3" />
+              <rect x="16" y="16" width="6" height="6" rx="1.3" />
+            </svg>
+          </button>
+        </div>
+        <button id="moreTools" aria-label="More formatting options" title="More formatting options"
+          aria-expanded="false" aria-controls="extraTools" hidden>
           <svg viewBox="0 0 24 24" aria-hidden="true">
-            <rect x="3" y="3" width="18" height="18" rx="2.5" />
-            <circle cx="8" cy="8" r="1.6" />
-            <path d="m3 18 5-5 3 3 5-6 5 6" />
+            <path d="M4 12h.1M12 12h.1M20 12h.1" style="stroke-width:4"/>
           </svg>
         </button>
-        <button id="code" title="Code block" aria-label="Code block">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="m6.5 7-5 5 5 5M17.5 7l5 5-5 5M14 4l-4 16" />
-          </svg>
-        </button>
-        <button id="flow" title="Mermaid diagram" aria-label="Mermaid diagram">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <rect x="8" y="2" width="8" height="6" rx="1.3" />
-            <path d="M12 8v4M5 16v-4h14v4" />
-            <rect x="2" y="16" width="6" height="6" rx="1.3" />
-            <rect x="16" y="16" width="6" height="6" rx="1.3" />
-          </svg>
-        </button>
+        <div id="extraTools" role="group" aria-label="More formatting options"></div>
       </nav>
       <header>
         <div id="noteDates">
@@ -2088,16 +2241,18 @@
       </header>
     </div>
     <div id="titleRow">
-      <input
+      <div id="titleMeasure" aria-hidden="true"></div>
+      <textarea rows="1" aria-label="Note title"
         id="title"
         autocapitalize="off"
         autocorrect="off"
         spellcheck="false"
         placeholder="Untitled"
-      />
+      ></textarea>
     </div>
 
-    <input hidden id="file" type="file" accept="image/png,image/jpeg,image/webp,image/gif" />
+
+    <section id="stylePanel" hidden aria-label="Text formatting"></section>
     <section id="blocks" hidden>
       <input
         id="findBlock"
@@ -2190,6 +2345,7 @@
         />
       </div>
       <div id="chips"></div>
+      <span id="noteStats" hidden></span>
       <div id="suggestions" role="listbox" aria-label="Existing tags" hidden></div>
     </div>
   </main>
@@ -2198,12 +2354,17 @@
     <output id="tableSize"></output>
     <button id="customTable">Custom size…</button>
   </div>
-  <button hidden id="copyCode" aria-label="Copy code" title="Copy code">
+  <div id="lineGutter" aria-hidden="true"></div>
+  <div id="codeTools" hidden>
+    <select id="codeLabel" aria-label="Code block language" title="Change language"></select>
+    <button id="copyCode" aria-label="Copy code" title="Copy code">
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
       <rect x="8" y="8" width="13" height="13" rx="2.5"/>
       <path d="M15 5V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h1"/>
     </svg>
   </button>
+  </div>
+  <div id="selectionTools" role="group" aria-label="Selected text" hidden></div>
   <div hidden id="imageFrame">
     <div id="imageLayout" role="group" aria-label="Image layout">
       <button data-wrap="inline" title="Inline" aria-label="Inline">
@@ -2224,6 +2385,18 @@
           <path d="M2 3h7M2 8h7M2 13h7M2 18h20" />
         </svg>
       </button>
+      <button id="mediaOpen" title="Preview image" aria-label="Preview image">
+        <svg viewBox="0 0 24 20"><circle cx="10" cy="8" r="6"/><path d="m14 13 6 6M7 8h6m-3-3v6"/></svg>
+      </button>
+      <button id="diagramLarge" title="Preview diagram" aria-label="Preview diagram" hidden>
+        <svg viewBox="0 0 24 20"><circle cx="10" cy="8" r="6"/><path d="m14 13 6 6M7 8h6m-3-3v6"/></svg>
+      </button>
+      <button id="imageCaption" title="Image caption" aria-label="Image caption">
+        <svg viewBox="0 0 24 20"><rect x="3" y="2" width="18" height="11" rx="2"/><path d="M6 17h12"/></svg>
+      </button>
+      <button id="mediaReset" title="Reset size" aria-label="Reset size">
+        <svg viewBox="0 0 24 20"><path d="M4 2v6h6M4 8a8 8 0 1 1 1 7"/></svg>
+      </button>
       <button id="imageBorder" title="Toggle border" aria-label="Show border" aria-pressed="false">
         <svg viewBox="0 0 24 20" aria-hidden="true">
           <rect x="3" y="2.5" width="18" height="15" rx="2"/>
@@ -2233,7 +2406,7 @@
     </div>
     <output id="imageDimensions"></output
     ><button
-      id="imageGrip"
+      id="imageGrip" class="resizePoint"
       aria-label="Resize image"
       title="Drag to resize · Double-click to reset"
     ></button>
@@ -2320,7 +2493,7 @@
       <button id="prefClose" aria-label="Close settings">×</button>
       <section id="appearancePanel" role="tabpanel" aria-labelledby="appearanceTab">
         <h3 id="appearanceHeading">Appearance</h3>
-        <p>Choose a light theme for all Nevernote windows.</p>
+        <p>Choose a theme for all Nevernote windows. System follows your device appearance.</p>
         <fieldset id="theme" aria-labelledby="appearanceHeading">
           <label data-theme="indigo"><input type="radio" name="themeChoice" value="indigo" checked>Indigo</label>
           <label data-theme="ocean"><input type="radio" name="themeChoice" value="ocean">Ocean</label>
@@ -2328,6 +2501,8 @@
           <label data-theme="rose"><input type="radio" name="themeChoice" value="rose">Rose</label>
           <label data-theme="graphite"><input type="radio" name="themeChoice" value="graphite">Graphite</label>
           <label data-theme="frost"><input type="radio" name="themeChoice" value="frost">Frost</label>
+          <label data-theme="dark"><input type="radio" name="themeChoice" value="dark">Dark</label>
+          <label data-theme="system"><input type="radio" name="themeChoice" value="system">System</label>
         </fieldset>
       </section>
       <section id="listPanel" role="tabpanel" aria-labelledby="listTab" hidden>
@@ -2349,7 +2524,18 @@
       </section>
       <section id="editorPanel" role="tabpanel" aria-labelledby="editorTab" hidden>
         <h3 id="editorHeading">Editor</h3>
-        <p>Choose the default text style for the note editor.</p>
+        <label>Formatting toolbar
+          <select id="toolbarMode">
+            <option value="auto">Automatic</option>
+            <option value="always">Always visible</option>
+            <option value="selection">Selection only</option>
+          </select>
+        </label>
+        <label id="floatingPref">Floating selection toolbar<input id="floatingToolbar" type="checkbox" checked /></label>
+        <p id="toolbarHint"></p>
+        <label>Word count and reading time<input id="showStats" type="checkbox" checked></label>
+        <label>Code line numbers<input id="codeNumbers" type="checkbox"></label>
+        <label>Wrap long code lines<input id="wrapCode" type="checkbox" checked></label>
         <label
           >Default font<select id="editorFont">
             <option value="system-ui">System</option>
@@ -2586,13 +2772,21 @@
       </section>
       <section id="guidePanel2" role="tabpanel" aria-labelledby="guideTab2" tabindex="0" hidden>
         <h3>Formatting and links</h3>
+        <p>In a bulleted or numbered list, press Tab to nest an item or Shift+Tab to move it up a level. You can also select several items at the same level and use the list menu to change their indentation.</p>
         <p>Click in the note body to show the formatting bar. Select text and use <b>Format</b> or press Cmd/Ctrl+B for bold, Cmd/Ctrl+I for italic or Cmd/Ctrl+U for underline.</p>
         <p>Use Cmd/Ctrl+K to add or edit a web link. Choose <b>Insert → Link to Note…</b> to connect two notes.</p>
         <p>Press Shift+Enter for a line break inside a paragraph. Type <code>/</code> at the start of a line for insert commands. Press Esc to keep the slash.</p>
       </section>
       <section id="guidePanel3" role="tabpanel" aria-labelledby="guideTab3" tabindex="0" hidden>
         <h3>Code, diagrams and images</h3>
-        <p>Wrap inline code in single backticks. For longer snippets, choose <b>Insert → Code Block…</b> and select a language for highlighting.</p>
+        <p>Select text and choose <b>Inline code</b>, or wrap it in single backticks. For longer snippets, choose <b>Insert → Code Block…</b> and select a language for highlighting.</p>
+        <p>Choose <b>Settings → Editor → Formatting toolbar</b> to show tools automatically, keep them visible, or use only the floating toolbar on selected text. In Automatic mode, Esc hides the toolbar until you click or type in the note again.</p>
+        <p>Hover over code to change its language or copy it using the controls in the upper right. Double-click to edit. In <b>Settings → Editor</b>, toggle line numbers, code wrapping or reading statistics. Select text to see its character count.</p>
+        <p>Click an image or diagram to resize it using the handles. Choose <b>Image caption</b> to add a caption or clear it to remove it. Use the magnifier to preview a diagram. Double-click inside the preview to return to 100%.</p>
+        <p>Choose <b>Settings → Appearance → System</b> to follow your device’s light or dark appearance.</p>
+        <p>Choose <b>More text styles</b> for alignment, indentation, superscript, subscript, quotes, horizontal rules and emoji. In narrow windows, look under <b>•••</b>.</p>
+        <p>To copy text formatting, place the cursor in styled text, choose <b>Format painter</b> and drag across the destination text. Press Esc to cancel.</p>
+        <p>Text and background colors each have a palette with seven recent colors. Choose <b>Default text color</b> or <b>Clear background</b> to reset just that color.</p>
         <p>Choose <b>Insert → Mermaid Diagram…</b>, pick a template and edit its source beside the offline preview. For flowcharts, use Direction to change the layout. Double-click the diagram to edit it again.</p>
         <p>Double-click an image to preview it. Use the mouse wheel or + and − to zoom, drag to pan, and press Esc to close. Paste an image or choose <b>Insert → Image…</b>. Click an image or diagram to resize it, change text wrapping or toggle its border.</p>
       </section>

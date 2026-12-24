@@ -316,6 +316,11 @@ pub fn run(default_path: PathBuf) {
             }
         }
         if let Event::WindowEvent {window_id, event, ..} = &event {
+            if let WindowEvent::ThemeChanged(theme) = event {
+                if let Some(view) = views.get(window_id) {
+                    palette.system_changed(&view.window, *theme);
+                }
+            }
             #[cfg(target_os = "macos")]
             if matches!(event, WindowEvent::Focused(true)) {
                 if let Some(view) = views.get(window_id) {
@@ -674,6 +679,19 @@ pub fn run(default_path: PathBuf) {
                                 .arg(url).spawn();
                         }
                     }
+                    return;
+                }
+                if op == "downloadImage" {
+                    let proxy = proxy.clone();
+                    let url = msg["url"].as_str().unwrap_or_default().to_owned();
+                    let request = msg["request"].clone();
+                    std::thread::spawn(move || {
+                        let reply = match crate::import_images::download(&url) {
+                            Ok(data) => json!({"op":"imageResult","request":request,"data":data}),
+                            Err(error) => json!({"op":"imageResult","request":request,"error":error}),
+                        };
+                        let _ = proxy.send_event(Message::Reply(id, reply));
+                    });
                     return;
                 }
                 if op == "checkUpdate" {

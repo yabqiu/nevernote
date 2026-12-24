@@ -1,19 +1,39 @@
+import { codeView } from './code-view.js';
 import { terraform, isTerraform } from './terraform.js';
 import { setupFormat } from './format-code.js';
 import hl from 'highlight.js/lib/common';
 import scala from 'highlight.js/lib/languages/scala';
+import dockerfile from 'highlight.js/lib/languages/dockerfile';
+import cmake from 'highlight.js/lib/languages/cmake';
+hl.unregisterLanguage('php-template');
+hl.registerLanguage('dockerfile', dockerfile);
+hl.registerLanguage('cmake', cmake);
 hl.registerLanguage('scala', scala);
 hl.registerLanguage('terraform', terraform);
 
+function canonicalLanguage(language) {
+  switch (language.toLowerCase()) {
+    case 'php-template': return 'php';
+    case 'docker':
+    case 'dockerfile': return 'dockerfile';
+    case 'cmakelists.txt':
+    case 'cmake': return 'cmake';
+    default: return language;
+  }
+}
+
+const languageLabel = lang => lang === 'cmake' ? 'CMakeLists.txt' : lang === 'dockerfile' ? 'Dockerfile' : lang;
+
 export function codeLanguage(pre) {
   const code = pre.querySelector('code');
-  return code
+  return canonicalLanguage(code
     ? code.className.match(/language-([\w+#.-]+)/)?.[1] || 'plaintext'
-    : pre.dataset.language || 'plaintext';
+    : pre.dataset.language || 'plaintext');
 }
 
 export function highlight(pre, language, source) {
   const code = document.createElement('code');
+  language = canonicalLanguage(language);
   code.className = 'language-' + language;
   if (hl.getLanguage(language)) code.innerHTML = hl.highlight(source, { language }).value;
   else code.textContent = source;
@@ -176,73 +196,24 @@ function paintLive(pre) {
   }
 }
 
-// Keep the control outside contenteditable so it never enters the note or its undo history.
-function setupCodeCopy(edit) {
-  const button = document.getElementById('copyCode');
-  let block, timer;
-  function reset() {
-    clearTimeout(timer);
-    button.className = '';
-    button.title = 'Copy code';
-  }
-  function hide() {
-    block = null;
-    button.hidden = true;
-    reset();
-  }
-  function hover(e) {
-    if (button.contains(e.target)) return;
-    const pre = e.target.closest('pre');
-    if (!pre || !edit.contains(pre)) {
-      if (block) hide();
-      return;
-    }
-    if (pre === block) return;
-    hide();
-    const rect = pre.getBoundingClientRect();
-    const area = edit.getBoundingClientRect();
-    const top = Math.max(rect.top, area.top) + 6;
-    if (top + 28 > Math.min(rect.bottom, area.bottom)) return;
-    block = pre;
-    button.style.left = Math.min(rect.right, area.right) - 34 + 'px';
-    button.style.top = top + 'px';
-    button.hidden = false;
-  }
-  document.addEventListener('pointerover', hover);
-  edit.addEventListener('pointermove', e => { if (!block) hover(e); });
-  document.documentElement.addEventListener('pointerleave', hide);
-  edit.addEventListener('scroll', hide);
-  window.addEventListener('resize', hide);
-  window.addEventListener('blur', hide);
-  new MutationObserver(() => {
-    if (block && (!edit.contains(block) || !block.getClientRects().length)) hide();
-  }).observe(document.getElementById('notePane'), {childList:true, subtree:true, attributes:true, attributeFilter:['hidden']});
-  button.onmousedown = e => e.preventDefault();
-  button.onclick = async () => {
-    const pre = block;
-    if (!pre || !edit.contains(pre)) return hide();
-    const text = pre.innerText.replace(/\n$/, m => pre.lastChild?.nodeName === 'BR' ? '' : m);
-    reset();
-    let copied = false;
-    try {
-      await navigator.clipboard.writeText(text);
+async function copyCodeText(pre) {
+  const text = pre.innerText.replace(/\n$/, m => pre.lastChild?.nodeName === 'BR' ? '' : m);
+  let copied = false;
+  try {
+    await navigator.clipboard.writeText(text);
+    copied = true;
+  } catch {
+    // Local WebViews may not expose the async Clipboard API.
+    const copy = e => {
+      e.clipboardData.setData('text/plain', text);
+      e.preventDefault();
       copied = true;
-    } catch {
-      // Local WebViews may not expose the async Clipboard API.
-      const copy = e => {
-        e.clipboardData.setData('text/plain', text);
-        e.preventDefault();
-        copied = true;
-      };
-      document.addEventListener('copy', copy);
-      try { document.execCommand('copy'); }
-      finally { document.removeEventListener('copy', copy); }
-    }
-    if (pre !== block) return;
-    button.className = copied ? 'copied' : 'failed';
-    button.title = copied ? 'Copied' : 'Copy failed';
-    timer = setTimeout(reset, 1400);
-  };
+    };
+    document.addEventListener('copy', copy);
+    try { document.execCommand('copy'); }
+    finally { document.removeEventListener('copy', copy); }
+  }
+  return copied;
 }
 
 function inlineCode(edit, event) {
@@ -265,9 +236,13 @@ function inlineCode(edit, event) {
     selection.collapse(node, end);
 }
 
-export function codeBlocks(edit, save) {
+export function codeBlocks(edit, save, replaceCode) {
   edit.addEventListener('input', event => inlineCode(edit, event), true);
-  setupCodeCopy(edit);
+  codeView(edit, (select, pre) => languageOptions(select, codeLanguage(pre)), (pre, lang) => {
+    const source = pre.querySelector('code')?.textContent ?? pre.innerText;
+    replaceCode(pre, lang === 'auto' ? detectLanguage(source) : lang, source);
+    return codeLanguage(pre);
+  }, copyCodeText);
   let dirty = null,
     updating = false;
   function current() {
@@ -350,6 +325,9 @@ export function codeBlocks(edit, save) {
 function detectLanguage(text) {
   const sample = text.slice(0, 6000);
   if (!sample.trim()) return 'plaintext';
+  if (/^[ \t]*(?:cmake_minimum_required|project|add_executable|add_library|target_link_libraries|find_package)\s*\(/im.test(sample)) return 'cmake';
+  const first = sample.split(/\r?\n/).map(line => line.trim()).find(line => line && !/^(?:#|ARG\s)/i.test(line));
+  if (/^FROM\s+(?:--platform=\S+\s+)?\S+(?:\s+AS\s+\S+)?$/i.test(first)) return 'dockerfile';
   if (isTerraform(sample)) return 'terraform';
   if (/^\s*(?:(?:case\s+)?object\s+\w+|case\s+class\s+\w+|(?:import|package)\s+scala\.|@main\s+def\s+|def\s+\w+\([^)]*\)\s*(?::[^\n=]+)?\s*=)/m.test(sample)) return 'scala';
   if (/^\s*(?:select\s+.+?\s+from\b|insert\s+into\b|create\s+table\b|update\s+\S+\s+set\b|delete\s+from\b)/is.test(sample)) return 'sql';
@@ -375,6 +353,15 @@ function detectLanguage(text) {
   return guess.relevance >= 2 && guess.language ? guess.language : 'plaintext';
 }
 
+function languageOptions(select, language) {
+  select.replaceChildren();
+  const languages = [...hl.listLanguages(), 'html'].sort();
+  if (language !== 'auto' && !languages.includes(language)) languages.unshift(language);
+  select.add(new Option('Auto-detect', 'auto'));
+  for (const lang of languages) select.add(new Option(languageLabel(lang), lang));
+  select.value = language;
+}
+
 export function setupCodeEditor(existing) {
   const field = document.getElementById('source');
   const select = document.getElementById('lang');
@@ -385,11 +372,7 @@ export function setupCodeEditor(existing) {
     existing && (code?.className.includes('language-') || existing.dataset.language)
       ? codeLanguage(existing)
       : 'auto';
-  const languages = [...hl.listLanguages(), 'html'].sort();
-  if (language !== 'auto' && !languages.includes(language)) languages.unshift(language);
-  select.add(new Option('Auto-detect', 'auto'));
-  for (const lang of languages) select.add(new Option(lang, lang));
-  select.value = language;
+  languageOptions(select, language);
   field.value = code?.textContent ?? existing?.innerText ?? '';
   let timer, detected, lastSource;
   function resolve() {
@@ -414,7 +397,7 @@ export function setupCodeEditor(existing) {
           ? 'Type or paste code'
           : lang === 'plaintext'
             ? 'No match · Plain text'
-            : 'Detected: ' + lang;
+            : 'Detected: ' + languageLabel(lang);
     renderTokens(lang);
   }
   function renderTokens(lang) {

@@ -9,6 +9,11 @@
     ["size","Font Size",[10,11,12,13,14,15,16,17,18,19,20,22,24,26,28,32,36,40,48,56,64,72]],
     ["color","Text Color…"], ["highlightColor","Background Color…"], null,
     ["ul","Bulleted List","Shift+8"], ["ol","Numbered List","Shift+7"], null,
+    ["inlineCode","Inline Code"], ["superscript","Superscript"], ["subscript","Subscript"],
+    ["alignment","Alignment",[
+      ["justifyLeft","Align Left"], ["justifyCenter","Center"], ["justifyRight","Align Right"]
+    ]],
+    ["outdent","Decrease Indent"], ["indent","Increase Indent"], ["quote","Block Quote"], null,
     ["clear","Clear Formatting","Shift+\\"]
   ],
   "Insert": [

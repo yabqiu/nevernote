@@ -1,3 +1,9 @@
+import { toast } from './feedback.js';
+import { noteStats } from './note-stats.js';
+import { setupNoteTitle } from "./note-title.js";
+import { setupTextTools } from './text-tools.js';
+import { setupSelectionTools } from './selection-tools.js';
+import { setupToolbar } from './toolbar.js';
 import { noteDate } from './note-dates.js';
 import { setupImagePreview } from './image-preview.js';
 import { setupSidebar } from './sidebar.js';
@@ -27,6 +33,8 @@ const $ = (id) => document.getElementById(id),
   edit = $('edit'),
   modal = $('modal'),
   status = $('state');
+const setTitle = setupNoteTitle($("title"), $("titleMeasure"), edit);
+const updateStats = noteStats(edit, $('noteStats'));
 const standalone = window.standaloneNote;
 let notes = {},
   id = standalone,
@@ -34,31 +42,75 @@ let notes = {},
   range;
 // Keep the bar mounted while focus moves between the editor and its controls.
 const bar = $('bar');
-const editingSurface = '#edit, #bar, #blocks, #imageFrame, #tablePicker, #tableTools';
-let pickingCaret = false, formattingBar = true;
+setupToolbar(bar);
+const editingSurface = '#edit, #bar, #selectionTools, #stylePanel, #blocks, #imageFrame, #tablePicker, #tableTools';
+let pickingCaret = false, reading = false, scrollTimer;
+let toolbarMode = 'auto', formattingBar = true;
+
 function updateToolbar() {
   if (pickingCaret || (modal.open && !bar.hidden)) return;
-  bar.hidden = !formattingBar || !document.activeElement.closest(editingSurface);
+  const editing = document.activeElement.closest(editingSurface);
+  const hidden = !formattingBar || (toolbarMode !== 'always' && (!editing || reading));
+  if (bar.hidden !== hidden) bar.hidden = hidden;
 }
-document.addEventListener(
-  'pointerdown',
-  (e) => {
-    // Wait until the initial click places the caret before moving the text.
-    pickingCaret = bar.hidden && edit.contains(e.target);
-    if (!e.target.closest(editingSurface) && !modal.open) bar.hidden = true;
-  },
-  true,
-);
+function applyToolbarMode() {
+  const mode = $('toolbarMode').value;
+  if (mode !== toolbarMode) {
+    toolbarMode = mode;
+    // View overrides the saved choice only in this window until the mode changes.
+    formattingBar = mode !== 'selection';
+    resumeEditing();
+  }
+}
+function resumeEditing() {
+  clearTimeout(scrollTimer);
+  reading = false;
+  updateToolbar();
+}
+function pauseEditing() {
+  if (toolbarMode !== 'auto' || document.activeElement !== edit || pickingCaret ||
+      !getSelection().isCollapsed || edit.classList.contains('paintFormat') ||
+      document.querySelector('dialog[open],#stylePanel:not([hidden]),#blocks:not([hidden]),#moreTools[aria-expanded=true],#imageFrame:not([hidden])')) return;
+  reading = true;
+  updateToolbar();
+}
+document.addEventListener('pointerdown', e => {
+  clearTimeout(scrollTimer);
+  pickingCaret = bar.hidden && edit.contains(e.target);
+  if (edit.contains(e.target)) reading = false;
+  if (toolbarMode !== 'always' && !e.target.closest(editingSurface) && !modal.open) bar.hidden = true;
+}, true);
 function finishCaret() {
   if (!pickingCaret) return;
   pickingCaret = false;
-  requestAnimationFrame(updateToolbar);
+  updateToolbar();
 }
 document.addEventListener('pointerup', finishCaret, true);
 document.addEventListener('pointercancel', finishCaret, true);
-document.addEventListener('focusin', updateToolbar);
+document.addEventListener('focusin', e => {
+  if (edit.contains(e.target)) resumeEditing();
+  else updateToolbar();
+});
 document.addEventListener('focusout', () => requestAnimationFrame(updateToolbar));
 modal.addEventListener('close', updateToolbar);
+edit.addEventListener('beforeinput',resumeEditing);
+edit.addEventListener('compositionstart',resumeEditing);
+edit.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && !e.isComposing && !e.defaultPrevented && getSelection().isCollapsed &&
+      $('tablePicker').hidden && $('tableTools').hidden) pauseEditing();
+  else if (['PageUp','PageDown'].includes(e.key)) scheduleReading();
+});
+function scheduleReading() {
+  clearTimeout(scrollTimer);
+  if (toolbarMode === 'auto' && !bar.hidden && edit.scrollHeight > edit.clientHeight)
+    scrollTimer = setTimeout(pauseEditing, 550);
+}
+// Explicit scrolling only. Typing near the bottom also scrolls the editor.
+edit.addEventListener('wheel',scheduleReading,{passive:true});
+document.addEventListener('selectionchange', () => {
+  const selection = getSelection();
+  if (reading && !selection.isCollapsed && edit.contains(selection.anchorNode)) resumeEditing();
+});
 // WebKit doesn't focus toolbar buttons on click. Preserve the editing selection.
 bar.addEventListener('mousedown', (e) => {
   if (e.target.closest('button')) e.preventDefault();
@@ -258,7 +310,8 @@ window.createNote = () => {
 };
 $('newNote').onclick = window.createNote;
 imageCaret(edit);
-const clearImage = imageResize(edit, save);
+const clearImage = imageResize(edit, save, target =>
+  target.matches('[data-flow]') ? flowDialog(target) : previewImage(target), dialog);
 const dateFormat = new Intl.DateTimeFormat('en-US', {
   month: 'short',
   day: 'numeric',
@@ -337,11 +390,12 @@ function select(k, refresh = true) {
   showSize($('editorSize').value);
   const n = notes[k];
   showDates(n);
-  $('title').value = n.title;
+  setTitle(n.title);
   tagEditor.reset(n.tags);
   $('blocks').hidden = true;
   // Older releases stored rendered HTML alongside optional Markdown.
   edit.innerHTML = sanitize(n.html || marked.parse(n.markdown || ''));
+  updateStats(n.text ?? edit.innerText, true);
   edit.scrollTop = 0;
   noteFade?.cancel();
   if (switching && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
@@ -448,6 +502,9 @@ function sanitize(html) {
       parent.dataset.flow = 'true';
   }
   for (const chart of box.querySelectorAll('div[data-flow="true"]')) prepareFlow(chart);
+  for (const photo of box.querySelectorAll('span[data-photo]')) {
+    if (photo.querySelector(':scope > img')) photo.contentEditable = 'false';
+  }
   return box.innerHTML;
 }
 const previewImage = setupImagePreview();
@@ -514,6 +571,7 @@ function save(event) {
     html: titleOnly ? previous.html : edit.innerHTML.replaceAll('</code>\u200b', '</code>'),
     time: Date.now(),
   };
+  if (!titleOnly) updateStats(notes[id].text);
   showDates(notes[id]);
   send('save', { notes: { [id]: notes[id] } });
   refreshEditedRow(id, previous);
@@ -545,6 +603,7 @@ const exportReply = setupExport(send, () => {
 });
 const vaultUI = securityUI(send);
 window.receive = ({ error, data, op, request, security, busy, generation }) => {
+  if (op === 'imageResult') return $('imageUrl')?.finishDownload?.(request, data, error);
   if (op === 'prepareRestart') {
     const canRestart = !pendingSaves && !saveFailed && !replacingCode &&
       !document.querySelector('dialog[open]:not(#updatesDialog, #vaultDialog.unlock)');
@@ -656,7 +715,7 @@ document.addEventListener('keydown', (e) => {
 });
 searchTags(existingTags, render);
 for (const el of [edit, $('title')]) el.oninput = save;
-const updateCodeBlock = codeBlocks(edit, save);
+const updateCodeBlock = codeBlocks(edit, save, replaceCode);
 tableTools(edit, dialog);
 edit.ondrop = (e) => e.preventDefault();
 edit.onpaste = (e) => {
@@ -738,11 +797,16 @@ let activeList = '';
 function showList(type) {
   activeList = type;
   listStyle.options[0].text = type ? 'No list' : 'List';
+  listStyle.querySelector('optgroup').disabled = !type;
   listStyle.value = type;
 }
 listStyle.addEventListener('pointerdown', syncSelection);
 listStyle.onchange = () => {
   const type = listStyle.value || activeList;
+  if (type === 'indent' || type === 'outdent') {
+    listStyle.value = activeList;
+    return cmd(type);
+  }
   if (type) cmd(type === 'ol' ? 'insertOrderedList' : 'insertUnorderedList');
 };
 const formatButtons = [...bar.querySelectorAll('[data-c]')];
@@ -752,6 +816,8 @@ function syncSelection() {
   range = s.getRangeAt(0).cloneRange();
   const node = s.focusNode;
   const element = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+  $('inlineCode').disabled = !!element.closest('pre,[contenteditable=false]');
+  $('inlineCode').setAttribute('aria-pressed', String(!!element.closest('code') && !$('inlineCode').disabled));
   $('webLink').setAttribute('aria-pressed', String(!!selectedLink(range)));
   const formats = selectionFormats(range);
   for (const button of formatButtons) {
@@ -822,16 +888,32 @@ edit.addEventListener('keydown', e => {
   if (!e.repeat) applyCommand(command, value);
 });
 $('heading').onchange = (e) => cmd('formatBlock', e.target.value);
-for (const [id, action] of [
-  ['color', 'foreColor'],
-  ['highlightColor', 'hiliteColor'],
-]) {
-  const input = $(id);
-  input.onpointerdown = syncSelection;
-  input.onchange = () => {
-    input.parentElement.style.setProperty('--ink', input.value);
-    cmd(action, input.value);
-  };
+function toggleInlineCode() {
+  const target = range?.cloneRange();
+  if (!target || !edit.contains(target.commonAncestorContainer)) return;
+  const node = target.commonAncestorContainer;
+  const el = node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+  if (el.closest('pre,[contenteditable=false]')) return;
+  const existing = el.closest('code');
+  if (existing) {
+    if (target.collapsed) target.selectNodeContents(existing);
+    range = target;
+    cmd('removeFormat');
+    return;
+  }
+  function wrap(text) {
+    if (!text) return;
+    const code = document.createElement('code');
+    code.textContent = text;
+    range = target;
+    cmd('insertHTML',code.outerHTML + '\u200b');
+  }
+  if (target.collapsed) {
+    dialog('Inline code','<input id="inlineText" placeholder="Code" spellcheck="false">', () => wrap($('inlineText').value));
+    $('inlineText').focus();
+  } else if (!target.cloneContents().querySelector('p,div,pre,hr,table,br,li,img,input,a,svg,video,audio,[contenteditable=false]')) {
+    wrap(target.toString());
+  } else status.textContent = 'Select text within one line for inline code.';
 }
 const fontSize = $('size');
 for (const px of presets) fontSize.add(new Option(px + ' px', String(px), px === 17, px === 17));
@@ -991,10 +1073,66 @@ $('customTable').onclick = () => {
     },
   );
 };
-$('image').onclick = () => $('file').click();
-$('file').onchange = (e) => {
-  insertImage(e.target.files[0]);
-  e.target.value = '';
+let imageRequest = 0;
+$('image').onclick = () => {
+  const note = id;
+  const target = range?.cloneRange();
+  dialog('Insert image', `
+    <label>Image URL<input id="imageUrl" type="url" placeholder="https://example.com/image.png" autofocus></label>
+    <label>Or choose a file<input id="menuImage" type="file" accept="image/png,image/jpeg,image/webp,image/gif"></label>
+    <div id="imageMessage" role="status">Linked images are downloaded and saved in this note (up to 20 MB).</div>`,
+    () => insertImage($('menuImage').files[0]), 'Insert', 'image');
+  const url = $('imageUrl'), file = $('menuImage'), ok = $('ok'), message = $('imageMessage');
+  const hint = message.textContent;
+  const local = ok.onclick;
+  ok.disabled = true;
+  file.onchange = () => {
+    url.value = '';
+    message.textContent = hint;
+    ok.disabled = !file.files.length;
+  };
+  url.oninput = () => {
+    file.value = '';
+    message.textContent = hint;
+    ok.disabled = !url.value.trim();
+  };
+  url.onkeydown = e => {
+    if (e.key === 'Enter' && !e.isComposing) {
+      e.preventDefault();
+      ok.click();
+    }
+  };
+  ok.onclick = () => {
+    if (note !== id) return modal.close();
+    if (file.files.length) {
+      range = target;
+      return local();
+    }
+    let address;
+    try { address = new URL(url.value.trim()); } catch {}
+    if (address?.protocol !== 'https:' || address.username || address.password) {
+      message.textContent = 'Enter a direct HTTPS image URL without credentials.';
+      return;
+    }
+    ok.disabled = file.disabled = url.disabled = true;
+    message.textContent = 'Downloading image…';
+    const token = ++imageRequest;
+    url.finishDownload = (request, data, error) => {
+      if (request !== token || !modal.open || note !== id) return;
+      if (error) {
+        ok.disabled = file.disabled = url.disabled = false;
+        message.textContent = error;
+        url.focus();
+        return;
+      }
+      modal.close();
+      $('fields').replaceChildren();
+      range = target;
+      insert('<img src="' + data + '">');
+      toast('Image added');
+    };
+    send('downloadImage', {url:address.href, request:token});
+  };
 };
 function insertImage(file) {
   if (!file) return;
@@ -1005,6 +1143,32 @@ function insertImage(file) {
       insert('<img src="' + r.result + '">');
   };
   r.readAsDataURL(file);
+}
+function replaceCode(existing, language, source) {
+  const pre = document.createElement('pre');
+  highlightCode(pre, language, source);
+  if (!existing) return insert(pre.outerHTML);
+  if (!edit.contains(existing)) return;
+  range = document.createRange();
+  // Replacing the entire pre can merge its final line with the next paragraph.
+  // Select just the old code as an atomic node. Blink also needs a temporary
+  // sibling to keep the pre from being removed when its only child is replaced.
+  if (existing.childNodes.length !== 1 || existing.firstChild?.nodeName !== 'CODE')
+    highlightCode(existing, codeLanguage(existing), existing.innerText);
+  const old = existing.firstElementChild;
+  const guard = document.createElement('br');
+  replacingCode = true;
+  try {
+    if (navigator.vendor !== 'Apple Computer, Inc.') existing.append(guard);
+    old.contentEditable = 'false';
+    range.selectNode(old);
+    updateCodeBlock(() => cmd('insertHTML', pre.innerHTML));
+  } finally {
+    old.removeAttribute('contenteditable');
+    guard.remove();
+    replacingCode = false;
+  }
+  save();
 }
 $('code').onclick = () => {
   const selection = getSelection();
@@ -1020,32 +1184,7 @@ $('code').onclick = () => {
         <pre id="codePreview" aria-hidden="true"></pre>
         <textarea id="source" aria-label="Code" placeholder="Paste code here" spellcheck="false" wrap="off"></textarea>
       </div>`,
-    () => {
-      const pre = document.createElement('pre');
-      highlightCode(pre, resolveLanguage(), $('source').value);
-      if (!existing) return insert(pre.outerHTML);
-      if (!edit.contains(existing)) return;
-      range = document.createRange();
-      // Replacing the entire pre can merge its final line with the next paragraph.
-      // Select just the old code as an atomic node. Blink also needs a temporary
-      // sibling to keep the pre from being removed when its only child is replaced.
-      if (existing.childNodes.length !== 1 || existing.firstChild?.nodeName !== 'CODE')
-        highlightCode(existing, codeLanguage(existing), existing.innerText);
-      const old = existing.firstElementChild;
-      const guard = document.createElement('br');
-      replacingCode = true;
-      try {
-        if (navigator.vendor !== 'Apple Computer, Inc.') existing.append(guard);
-        old.contentEditable = 'false';
-        range.selectNode(old);
-        updateCodeBlock(() => cmd('insertHTML', pre.innerHTML));
-      } finally {
-        old.removeAttribute('contenteditable');
-        guard.remove();
-        replacingCode = false;
-      }
-      save();
-    },
+    () => replaceCode(existing, resolveLanguage(), $('source').value),
     existing ? 'Update' : 'Insert',
   );
   const resolveLanguage = setupCodeEditor(existing);
@@ -1080,11 +1219,16 @@ const updateResult = setupUpdates(send);
 const prefs = preferences(
   send,
   () => {
+    applyToolbarMode();
+    if (id && notes[id]) updateStats(notes[id].text ?? edit.innerText, true);
     if (ready) render();
   },
   folderSync,
   sidebar.restore,
 );
+const showPalette = setupTextTools({edit,prefs,cmd,applySize,insert,syncSelection,getRange:() => range,inlineCode:toggleInlineCode});
+$('searchHint').textContent = window.nevernoteWindows ? 'Ctrl+Shift+F' : '⇧⌘F';
+$('search').title = 'Search notes (' + $('searchHint').textContent + ')';
 if (window.nevernoteWindows) {
   $('winActions').hidden = false;
   $('winSettings').onclick = () => window.openSettings();
@@ -1143,6 +1287,7 @@ const webLink = $('webLink');
 webLink.title = 'Insert or edit link (' + modifier + '+K)';
 webLink.setAttribute('aria-keyshortcuts', window.nevernoteWindows ? 'Control+K' : 'Meta+K');
 webLink.onclick = editLink;
+setupSelectionTools({edit,bar,showPalette});
 function editLink() {
   syncSelection();
   if (!range || !edit.contains(range.commonAncestorContainer)) return;
@@ -1239,6 +1384,7 @@ const blocks = [
   ['↗', 'Link to note', noteLink],
   ['▦', 'Table', () => $('table').click()],
   ['▧', 'Image', () => $('image').click(), 'picture photo'],
+  ['‹›', 'Inline code', toggleInlineCode],
   ['<>', 'Code block', () => $('code').click()],
   ['↓', 'Mermaid diagram', () => $('flow').click(), 'flowchart'],
   ['“', 'Quote', () => textBlock('Quote', (t) => '<blockquote>' + t + '</blockquote>')],
@@ -1300,6 +1446,22 @@ function showMenu(rect, token = null) {
 }
 $('plus').onclick = () => showMenu($('plus').getBoundingClientRect());
 edit.onkeydown = (e) => {
+  if (e.key === 'Tab' && !e.defaultPrevented && !e.isComposing && e.target === edit &&
+      !e.metaKey && !e.ctrlKey && !e.altKey && $('blocks').hidden) {
+    const selection = getSelection();
+    const item = node => {
+      const el = node?.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+      if (!edit.contains(el) || el.closest('pre,td,th,[contenteditable=false]')) return null;
+      return el.closest('li');
+    };
+    const first = item(selection.anchorNode);
+    const last = item(selection.focusNode);
+    if (first && last && first.parentElement === last.parentElement) {
+      e.preventDefault();
+      applyCommand(e.shiftKey ? 'outdent' : 'indent');
+      return;
+    }
+  }
   if (e.key === 'Backspace') return mergeSoftLines(edit, e);
   if (e.key === 'Enter' && e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey &&
       !e.isComposing && !e.defaultPrevented && e.target === edit) {
@@ -1418,7 +1580,7 @@ function editorCommand(key) {
   if (key === 'toolbar') {
     formattingBar = !formattingBar;
     if (state.editing) edit.focus();
-    updateToolbar();
+    resumeEditing();
     return;
   }
   if (key === 'find' && state.note) return noteFind.open();
@@ -1437,26 +1599,18 @@ function editorCommand(key) {
   if (formatButtons.some(b => b.dataset.c === key)) return applyCommand(key);
   if (['p','h1','h2','h3'].includes(key)) return applyCommand('formatBlock', key);
   if (key.startsWith('size') && presets.includes(Number(key.slice(4)))) return applySize(key.slice(4));
+  if (key === 'inlineCode') return toggleInlineCode();
+  if (['justifyLeft','justifyCenter','justifyRight','outdent','indent','superscript','subscript'].includes(key)) return applyCommand(key);
+  if (key === 'quote') return applyCommand('formatBlock','blockquote');
   if (key === 'clear') return applyCommand('removeFormat');
   if (key === 'ul' || key === 'ol') return applyCommand(key === 'ul' ? 'insertUnorderedList' : 'insertOrderedList');
   if (key === 'noteLink') return noteLink();
   if (key === 'divider') return insert('<hr>');
   if (key === 'table') return $('customTable').click();
   // A native menu callback has no browser user gesture for file/color pickers.
-  if (key === 'image') {
-    dialog('Insert image', '<input id="menuImage" type="file" accept="image/png,image/jpeg,image/webp,image/gif">',
-      () => insertImage($('menuImage').files[0]));
-    $('ok').disabled = true;
-    $('menuImage').onchange = () => { $('ok').disabled = !$('menuImage').files.length; };
-    return;
-  }
+  if (key === 'image') return $('image').click();
   if (key === 'color' || key === 'highlightColor') {
-    const field = $(key);
-    dialog(key === 'color' ? 'Text color' : 'Background color', '<input id="menuColor" type="color">', () => {
-      field.value = $('menuColor').value;
-      field.onchange();
-    }, 'Apply');
-    $('menuColor').value = field.value;
+    $(key === 'color' ? 'textInk' : 'backInk').click();
     return;
   }
   if (['webLink','checkboxTool','code','flow'].includes(key)) $(key).click();

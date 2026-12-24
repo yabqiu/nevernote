@@ -1,9 +1,10 @@
 export function setupImagePreview() {
   const $ = id => document.getElementById(id);
   const dialog = $('imagePreview'), viewport = $('previewViewport'), image = $('previewImage');
-  let scale, fit, drag, width, height;
+  let scale, fit, drag, width, height, diagram, fitting;
   function zoom(next, x = viewport.clientWidth / 2, y = viewport.clientHeight / 2) {
-    const ratio = Math.min(8, Math.max(Math.min(fit, .1), next));
+    fitting = false;
+    const ratio = Math.min(Math.max(8, fit), Math.max(Math.min(fit, .1), next));
     const anchorX = x - image.offsetLeft + viewport.scrollLeft;
     const anchorY = y - image.offsetTop + viewport.scrollTop;
     const factor = ratio / scale;
@@ -14,29 +15,36 @@ export function setupImagePreview() {
     viewport.scrollTop = image.offsetTop + anchorY * factor - y;
     $('previewActual').textContent = Math.max(1, Math.round(scale * 100)) + '%';
     $('previewOut').disabled = scale <= Math.min(fit, .1);
-    $('previewIn').disabled = scale >= 8;
+    $('previewIn').disabled = scale >= Math.max(8, fit);
     viewport.classList.toggle('pannable', image.width > viewport.clientWidth || image.height > viewport.clientHeight);
   }
   function resize() {
-    const fitted = scale === fit;
-    fit = Math.min(1, viewport.clientWidth / width, viewport.clientHeight / height);
-    zoom(fitted ? fit : scale);
+    fit = Math.min(diagram ? Infinity : 1, viewport.clientWidth / width, viewport.clientHeight / height);
+    if (!fitting) return zoom(scale);
+    zoom(fit);
+    fitting = true;
+    viewport.scrollTo(0,0);
   }
   $('previewClose').onclick = () => dialog.close();
-  $('previewFit').onclick = () => zoom(fit);
+  $('previewFit').onclick = () => { fitting = true; resize(); };
   $('previewActual').onclick = () => zoom(1);
   $('previewOut').onclick = () => zoom(scale / 1.25);
   $('previewIn').onclick = () => zoom(scale * 1.25);
   dialog.onkeydown = e => {
     if (!['+', '=', '-', '0'].includes(e.key)) return;
     e.preventDefault();
-    zoom(e.key === '0' ? fit : e.key === '-' ? scale / 1.25 : scale * 1.25);
+    if (e.key === '0') return $('previewFit').click();
+    zoom(e.key === '-' ? scale / 1.25 : scale * 1.25);
   };
   viewport.addEventListener('wheel', e => {
     e.preventDefault();
     const rect = viewport.getBoundingClientRect();
     zoom(scale * Math.exp(-Math.sign(e.deltaY) * .12), e.clientX - rect.left, e.clientY - rect.top);
   }, {passive:false});
+  viewport.ondblclick = event => {
+    event.preventDefault();
+    zoom(1);
+  };
   viewport.onpointerdown = e => {
     if (e.button !== 0 || !viewport.classList.contains('pannable')) return;
     viewport.setPointerCapture(e.pointerId);
@@ -59,6 +67,9 @@ export function setupImagePreview() {
     if (!source.naturalWidth || dialog.open) return;
     width = source.naturalWidth;
     height = source.naturalHeight;
+    diagram = !!source.closest('[data-flow]');
+    fitting = true;
+    dialog.setAttribute('aria-label', diagram ? 'Diagram preview' : 'Image preview');
     image.alt = source.alt;
     image.src = source.currentSrc || source.src;
     dialog.showModal();

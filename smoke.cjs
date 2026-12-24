@@ -5,7 +5,7 @@ const { chromium } = require('playwright'),
   const b = await chromium.launch({ channel: 'chrome' });
   try {
     const p = await b.newPage();
-    await p.evaluate(() => { window.appVersion = '0.0.10'; window.buildTime = '2026-12-21 12:00:00 CST'; });
+    await p.evaluate(() => { window.appVersion = '0.1.0'; window.buildTime = '2026-12-21 12:00:00 CST'; });
     p.setDefaultTimeout(3000);
     p.on('pageerror', console.error);
     await p.evaluate(
@@ -204,7 +204,7 @@ const { chromium } = require('playwright'),
     await p.click('#clearSearch');
     await p.click('#list b:text-is("Alpha")');
     await p.evaluate(() => receive({op:'load',data:{}}));
-    assert(await p.isHidden('#bar'));
+    await p.waitForSelector('#bar',{state:'hidden'});
     assert(await p.isVisible('#noteDates'));
     assert.equal(await p.locator('#del').count(), 0);
     assert(await p.isHidden('#state'));
@@ -223,9 +223,12 @@ const { chromium } = require('playwright'),
     assert(await p.isHidden('#state'));
     await p.click('#title');
     const titleTop = (await p.locator('#title').boundingBox()).y;
+    const paneBox = await p.locator('#notePane').boundingBox();
+    const topBox = await p.locator('#noteTop').boundingBox();
+    assert.deepEqual([topBox.x-paneBox.x,topBox.y-paneBox.y,topBox.height,titleTop-topBox.y-topBox.height],[16,10,36,10]);
     for (const target of ['#title', '#tags', '#search']) {
       await p.click('#edit');
-      await p.waitForSelector('#bar');
+      await p.waitForSelector('#bar:not([hidden])');
       assert(await p.isHidden('#noteDates'));
       assert((await p.locator('#bar').boundingBox()).y < titleTop);
       assert.equal((await p.locator('#title').boundingBox()).y, titleTop);
@@ -235,6 +238,49 @@ const { chromium } = require('playwright'),
       assert(await p.isHidden('#state'));
       assert.equal((await p.locator('#title').boundingBox()).y, titleTop);
     }
+    assert.equal(await p.innerText('#searchHint'),process.env.NEVERNOTE_WINDOWS_UI ? 'Ctrl+Shift+F' : '⇧⌘F');
+    await p.fill('#edit','Two words');
+    await p.waitForFunction(()=>document.getElementById('noteStats').textContent === '2 words · 1 min read');
+    await p.evaluate(()=>getSelection().selectAllChildren(document.getElementById('edit')));
+    await p.waitForFunction(()=>document.getElementById('noteStats').textContent === '9 characters selected');
+    await p.click('#title');
+    const setToolbar = async mode => {
+      await p.evaluate(() => window.openSettings());
+      await p.click('#editorTab');
+      await p.selectOption('#toolbarMode', mode);
+      assert.equal(await p.evaluate(() => window.ipc.prefs.toolbarMode), mode);
+      await p.click('#prefClose');
+    };
+    await setToolbar('always');
+    await p.click('#title');
+    await p.waitForSelector('#bar:not([hidden])');
+    assert(await p.locator('#bar').evaluate(el => el.offsetWidth < el.parentElement.clientWidth));
+    assert.equal((await p.locator('#title').boundingBox()).y,titleTop);
+    await setToolbar('selection');
+    await p.waitForSelector('#bar',{state:'hidden'});
+    await p.fill('#edit','Selected text');
+    await p.evaluate(()=>getSelection().selectAllChildren(document.getElementById('edit')));
+    await p.waitForSelector('#selectionTools');
+    await p.click('#selectionTools [data-tool=bold]');
+    assert.equal(await p.evaluate(()=>getSelection().toString()),'Selected text');
+    assert.equal(await p.innerText('#edit b'),'Selected text');
+    await p.click('#selectionTools [data-tool=bold]');
+    assert(await p.isVisible('#noteDates'));
+    assert(await p.isHidden('#bar'));
+    await setToolbar('auto');
+    await p.fill('#edit','Reading mode');
+    await p.keyboard.press('End');
+    await p.keyboard.press('Escape');
+    await p.waitForSelector('#bar',{state:'hidden'});
+    await p.keyboard.type('x');
+    await p.waitForSelector('#bar:not([hidden])');
+    await p.fill('#edit','Scrollable text\n'.repeat(80));
+    await p.hover('#edit');
+    await p.mouse.wheel(0,-360);
+    await p.waitForSelector('#bar',{state:'hidden'});
+    await p.click('#edit');
+    await p.waitForSelector('#bar:not([hidden])');
+    await p.fill('#edit','');
     for (const selector of ['#title', '#tags', '#search', '#edit']) {
       const field = p.locator(selector);
       assert.equal(await field.getAttribute('autocapitalize'), 'off');
@@ -498,6 +544,7 @@ const { chromium } = require('playwright'),
     await p.fill('#source','public class Test {}');
     await p.click('#ok');
     await p.click('#edit pre .hljs-keyword');
+    assert.equal(await p.locator('#contextTools').count(),0);
     await p.click('#code');
     assert.equal(await p.inputValue('#source'),'public class Test {}');
     assert.equal(await p.inputValue('#lang'),'java');
@@ -519,6 +566,16 @@ const { chromium } = require('playwright'),
     await p.fill('#source','const abc={id:1}');
     await p.keyboard.press('Alt+Shift+f');
     await p.waitForFunction(()=>document.querySelector('#source').value.includes('const abc = { id: 1 }'));
+    assert.equal(await p.locator('#lang option[value="php-template"]').count(),0);
+    assert.equal(await p.locator('#lang option[value="php"]').count(),1);
+    for (const [name,source,keyword] of [
+      ['Dockerfile','# build\nFROM alpine:3.20\nRUN echo hi','FROM'],
+      ['CMakeLists.txt','cmake_minimum_required(VERSION 3.20)\nproject(Test)','cmake_minimum_required'],
+    ]) {
+      await p.fill('#source',source);
+      await p.waitForFunction(name=>document.querySelector('#codeDetection').textContent==='Detected: '+name,name);
+      assert.equal(await p.locator('#codePreview .hljs-keyword').first().innerText(),keyword);
+    }
     await p.fill('#source','resource "aws_instance" "demo" {\n  count = 2 # servers\n  name = "web-${var.env}"\n}');
     await p.waitForFunction(()=>document.querySelector('#codeDetection').textContent==='Detected: terraform');
     assert.equal(await p.innerText('#codePreview .hljs-comment'),'# servers');
@@ -560,6 +617,7 @@ const { chromium } = require('playwright'),
     }));
     await p.hover('#title');
     assert(await p.isHidden('#copyCode'));
+    await p.click('#edit pre code.language-python');
     await p.hover('#edit pre code.language-python');
     const beforeCopy = await p.innerHTML('#edit');
     await p.click('#copyCode');
@@ -572,6 +630,54 @@ const { chromium } = require('playwright'),
     await p.keyboard.press('Meta+z');
     assert.equal(await p.textContent('#edit pre'),'public class Test {}');
     await p.evaluate(() => window.createNote());
+    await p.evaluate(()=>window.openSettings());
+    await p.click('#editorTab');
+    await p.check('#codeNumbers');
+    await p.uncheck('#wrapCode');
+    await p.uncheck('#showStats');
+    await p.click('#prefClose');
+    assert(await p.isHidden('#noteStats'));
+    await p.evaluate(()=>document.getElementById('edit').innerHTML='<pre><code class="language-java">'+ 'int x;\n'.repeat(15) +'</code></pre>');
+    await p.waitForSelector('#lineGutter span');
+    assert.equal(await p.locator('#lineGutter span').first().innerText(),'1');
+    assert.equal(await p.locator('#edit pre').evaluate(e=>getComputedStyle(e).whiteSpace),'pre');
+    await p.hover('#edit pre');
+    assert.equal(await p.inputValue('#codeLabel'),'java');
+    const codeBox = await p.locator('#edit pre').boundingBox();
+    const langBox = await p.locator('#codeLabel').boundingBox();
+    const copyBox = await p.locator('#copyCode').boundingBox();
+    assert(langBox.x > codeBox.x + codeBox.width / 2 && langBox.x < copyBox.x);
+    assert(Math.abs(copyBox.x + copyBox.width - codeBox.x - codeBox.width) < 10);
+    assert.equal(await p.locator('#edit pre').evaluate(el=>getComputedStyle(el).paddingTop),'12px');
+    await p.hover('#title');
+    assert(await p.isHidden('#codeTools'));
+    assert.deepEqual(await p.locator('#edit pre').boundingBox(),codeBox);
+    await p.hover('#edit pre');
+    assert.equal(await p.locator('#foldCode').count(),0);
+    const fullSource = await p.textContent('#edit pre');
+    assert.equal(await p.locator('#codeLabel option[value="php-template"]').count(),0);
+    for (const name of ['Dockerfile','CMakeLists.txt']) {
+      await p.selectOption('#codeLabel',{label:name});
+      assert.equal(await p.textContent('#edit pre'),fullSource);
+    }
+    await p.selectOption('#codeLabel','plaintext');
+    assert(await p.isHidden('#modal'));
+    assert.equal(await p.textContent('#edit pre code.language-plaintext'),fullSource);
+    await p.selectOption('#codeLabel','java');
+    assert.equal(await p.textContent('#edit pre code.language-java'),fullSource);
+    assert(await p.isVisible('#edit pre .hljs-type, #edit pre .hljs-keyword'));
+    assert((await p.locator('#edit pre').boundingBox()).height > 180);
+    await p.dblclick('#edit pre');
+    await p.waitForSelector('#source');
+    assert.equal(await p.inputValue('#lang'),'java');
+    await p.click('#cancel');
+    await p.evaluate(()=>window.openSettings());
+    await p.click('#editorTab');
+    await p.uncheck('#codeNumbers');
+    await p.check('#wrapCode');
+    await p.check('#showStats');
+    await p.click('#prefClose');
+    await p.fill('#edit','');
     await p.fill('#title','Block boundaries');
     await p.evaluate(() => {
       document.querySelector('#edit').innerHTML =
@@ -616,6 +722,9 @@ const { chromium } = require('playwright'),
     };
     await cells.first().click();
     assert(await p.isHidden('#tableTools'));
+    await p.click('#tableActions');
+    assert(await p.isVisible('#tableTools'));
+    await p.keyboard.press('Escape');
     await openTableMenu(cells.last());
     assert(await p.isDisabled('#tableTools button[value=right]'));
     await p.keyboard.press('Escape');
@@ -789,6 +898,8 @@ const { chromium } = require('playwright'),
     await p.click('#ok');
     assert.equal(await p.innerText('#edit .panel'), 'Important');
     await p.click('#plus');
+    assert(await p.evaluate(() => getComputedStyle(document.getElementById('findBlock')).backgroundColor ===
+      getComputedStyle(document.getElementById('bar')).backgroundColor));
     assert.equal(await p.locator('#choices button:has-text("Action item")').count(), 0);
     await p.click('#choices button:has-text("Checkbox")');
     await p.keyboard.type('Review');
@@ -811,6 +922,50 @@ const { chromium } = require('playwright'),
           ),
       );
     }
+    await p.evaluate(() => window.createNote());
+    await p.click('#edit');
+    await p.evaluate(() => {
+      const el = document.getElementById('edit');
+      el.innerHTML = '<p>Demo</p><p>Target</p>';
+      getSelection().selectAllChildren(el.firstChild);
+    });
+    const tool = async label => {
+      await p.click('#textTools');
+      await p.click('#stylePanel [aria-label="' + label + '"]');
+    };
+    await tool('Center');
+    assert.equal(await p.locator('#edit p').first().evaluate(el => getComputedStyle(el).textAlign),'center');
+    await tool('Align left');
+    await p.click('#textInk');
+    await p.click('#stylePanel [aria-label="#b42330"]');
+    await p.click('#backInk');
+    await p.click('#stylePanel [aria-label="#fff1ad"]');
+    assert.equal(await p.evaluate(() => getSelection().toString()),'Demo');
+    assert.deepEqual(await p.evaluate(() => window.ipc.prefs.recentColors),{color:['#b42330'],highlightColor:['#fff1ad']});
+    await p.click('#backInk');
+    await p.click('#stylePanel [aria-label="Clear background"]');
+    await p.click('#textInk');
+    assert.equal(await p.locator('#stylePanel .colorGrid').last().locator('button').first().getAttribute('aria-label'),'#b42330');
+    await p.click('#stylePanel [aria-label="Default text color"]');
+    await p.click('#inlineCode');
+    assert.equal(await p.innerText('#edit code'),'Demo');
+    await p.click('#edit code');
+    await p.click('#inlineCode');
+    assert.equal(await p.locator('#edit code').count(),0);
+    await p.evaluate(() => {
+      const el = document.getElementById('edit');
+      el.innerHTML = '<p><b style="font-size:22px;color:red">Sample</b></p><p>Target</p>';
+      getSelection().selectAllChildren(el.querySelector('b'));
+    });
+    await tool('Format painter');
+    await p.evaluate(() => {
+      const el = document.getElementById('edit');
+      getSelection().selectAllChildren(el.lastChild);
+      el.dispatchEvent(new PointerEvent('pointerup'));
+    });
+    assert.equal(await p.locator('#edit p:last-child b').evaluate(el => getComputedStyle(el).fontSize),'22px');
+    await tool('Clear formatting');
+    assert.equal(await p.locator('#edit p:last-child b').count(),0);
     await p.evaluate(() => window.createNote());
     await p.click('#edit');
     await p.keyboard.type('Run `a < b && c` now');
@@ -928,6 +1083,61 @@ const { chromium } = require('playwright'),
       assert.equal(await p.locator('#edit li').count(), type ? 1 : 0);
       if (type) assert.equal(await p.innerText('#edit ' + type + ' li'), 'Item');
     }
+    for (const kind of ['ul','ol']) {
+      await p.fill('#edit','Parent');
+      await p.selectOption('#listStyle',kind);
+      await p.keyboard.press('End');
+      await p.keyboard.press('Enter');
+      await p.keyboard.type('Child');
+      await p.keyboard.press('Tab');
+      assert.equal(await p.innerText(`#edit ${kind} ${kind} li`),'Child');
+      await p.keyboard.press('Enter');
+      await p.keyboard.type('Leaf');
+      await p.selectOption('#listStyle','indent');
+      assert.equal(await p.innerText(`#edit ${kind} ${kind} ${kind} li`),'Leaf');
+      await p.keyboard.press('Shift+Tab');
+      assert.equal(await p.locator(`#edit ${kind} ${kind} ${kind}`).count(),0);
+      await p.selectOption('#listStyle','outdent');
+      assert.equal(await p.innerText(`#edit > ${kind} > li:last-child`),'Leaf');
+    }
+    await p.fill('#title','Nested list test');
+    await p.evaluate(() => window.createNote());
+    assert(await p.locator('#title').evaluate(el => el === document.activeElement));
+    const mod = process.env.NEVERNOTE_WINDOWS_UI ? 'Control' : 'Meta';
+    await p.fill('#title','Long title '.repeat(25));
+    assert((await p.locator('#title').boundingBox()).height > 31);
+    await p.evaluate(()=>document.getElementById('title').setSelectionRange(0,0));
+    await p.keyboard.press('ArrowDown');
+    assert(await p.locator('#title').evaluate(el=>el === document.activeElement && el.selectionStart > 0));
+    await p.keyboard.press(mod+'+a');
+    await p.keyboard.type('Short');
+    assert.equal(await p.inputValue('#title'),'Short');
+    assert.equal((await p.locator('#title').boundingBox()).height,31);
+    await p.keyboard.press('ArrowDown');
+    await p.keyboard.type('First');
+    await p.keyboard.press('Enter');
+    await p.keyboard.type('Second');
+    await p.keyboard.press('ArrowUp');
+    assert(await p.locator('#edit').evaluate(el=>el === document.activeElement));
+    await p.keyboard.press('ArrowUp');
+    assert(await p.locator('#title').evaluate(el=>el === document.activeElement && el.selectionStart === 5));
+    for (const key of ['Enter','Tab']) {
+      await p.keyboard.press(key);
+      assert(await p.locator('#edit').evaluate(el=>el === document.activeElement && getSelection().anchorOffset === 0));
+      await p.keyboard.press('ArrowUp');
+    }
+    await p.keyboard.press('Escape');
+    assert(await p.locator('#title').evaluate(el=>el !== document.activeElement));
+    for (const [html,selector] of [['<p>Body</p>','p'],['<ul><li>Body</li></ul>','ul > li']]) {
+      await p.evaluate(html=>document.getElementById('edit').innerHTML=html,html);
+      await p.click('#title');
+      await p.keyboard.press('Enter');
+      await p.keyboard.type('Start ');
+      assert.equal(await p.innerText('#edit > '+selector),'Start Body');
+    }
+    await p.click('#list b:text-is("Nested list test")');
+    assert.equal(await p.innerText('#edit ol ol li'),'Child');
+    await p.click('#edit ol ol li');
     const checkFormats = async expected => {
       await p.waitForFunction(values => [...document.querySelectorAll('#bar [data-c]')]
         .every((btn,i) => btn.getAttribute('aria-pressed') === String(values[i])), expected);
@@ -946,7 +1156,6 @@ const { chromium } = require('playwright'),
     await checkFormats([true,true,true,true]);
     await p.click('#bar [data-c="bold"]');
     await checkFormats([false,true,true,true]);
-    const mod = process.env.NEVERNOTE_WINDOWS_UI ? 'Control' : 'Meta';
     await p.evaluate(() => {
       const edit = document.querySelector('#edit');
       edit.focus();
@@ -954,6 +1163,36 @@ const { chromium } = require('playwright'),
       getSelection().selectAllChildren(edit.firstChild);
     });
     await checkFormats([false,false,false,false]);
+    const quick = p.locator('#selectionTools');
+    await quick.waitFor();
+    assert.equal(await quick.locator('[data-tool=bold]').getAttribute('aria-pressed'),'false');
+    await quick.locator('[data-tool=italic]').click();
+    await checkFormats([false,true,false,false]);
+    await quick.locator('[data-tool=italic]').click();
+    await checkFormats([false,false,false,false]);
+    await quick.locator('[data-tool=textInk]').click();
+    assert(await p.isVisible('#stylePanel'));
+    await p.keyboard.press('Escape');
+    await quick.waitFor({state:'hidden'});
+    const wideView = p.viewportSize();
+    await p.setViewportSize({width:560,height:600});
+    await p.waitForSelector('#moreTools');
+    assert(await p.isHidden('#bar [data-c="bold"]'));
+    assert(await p.locator('#bar').evaluate(el => el.scrollWidth <= el.clientWidth && el.offsetHeight === 36));
+    await p.click('#moreTools');
+    await p.click('#extraTools [data-c="bold"]');
+    await checkFormats([true,false,false,false]);
+    assert.equal(await p.evaluate(() => getSelection().toString()), 'Shortcut');
+    assert(await p.isHidden('#extraTools'));
+    await p.click('#moreTools');
+    await p.click('#extraTools [data-c="bold"]');
+    await checkFormats([false,false,false,false]);
+    await p.click('#moreTools');
+    await p.keyboard.press('Escape');
+    assert(await p.isHidden('#extraTools'));
+    await p.setViewportSize(wideView);
+    await p.waitForSelector('#moreTools',{state:'hidden'});
+    assert(await p.isVisible('#flow'));
     for (const [key, states] of [['b',[true,false,false]], ['i',[true,true,false]],
       ['u',[true,true,true]], ['b',[false,true,true]], ['i',[false,false,true]], ['u',[false,false,false]]]) {
       await p.keyboard.press(mod + '+' + key);
@@ -1041,13 +1280,13 @@ const { chromium } = require('playwright'),
     await command('Format','clear');
     await checkFormats([false,false,false,false]);
     await command('View','toolbar');
-    assert(await p.isHidden('#bar'));
+    await p.waitForSelector('#bar',{state:'hidden'});
     await command('Insert','table');
     await p.waitForSelector('#rows');
     await p.click('#cancel');
     await p.focus('#edit');
     await command('View','toolbar');
-    await p.waitForSelector('#bar');
+    await p.waitForSelector('#bar:not([hidden])');
     await command('View','sidebar');
     await p.waitForSelector('#sidebar',{state:'hidden'});
     await command('View','search');
@@ -1166,6 +1405,7 @@ const { chromium } = require('playwright'),
     assert.equal(await p.locator('#preferencesButton, #sidebarToggle').count(), 0);
     await p.keyboard.press('Meta+,');
     await p.waitForSelector('#preferences');
+    await p.click('#appearanceTab');
     const themeColors = new Set();
     const papers = {indigo:'rgb(251, 251, 255)', ocean:'rgb(245, 251, 255)', paper:'rgb(255, 250, 240)',
       rose:'rgb(255, 247, 250)', graphite:'rgb(250, 250, 250)', frost:'rgb(251, 252, 255)'};
@@ -1188,7 +1428,11 @@ const { chromium } = require('playwright'),
           bg('#bar'),bg('#sidebar'),bg('#themeCheck td'),css('#themeCheck td').color,
           bg('#themeCheck pre'),bg('#themeCheck th')];
       });
-      assert.deepEqual(palette.slice(0,7), [200,papers[theme],papers[theme],palette[4],palette[4],
+      const rail = palette[4].match(/\d+/g).map(channel => Number(channel) / 255);
+      const barColor = palette[3].match(/[\d.]+/g).map(Number);
+      assert(barColor.length === 4 && [...rail, 0.85].every((v,i) => Math.abs(v - barColor[i]) < 0.001));
+      assert.deepEqual(palette.slice(0,3), [200,papers[theme],papers[theme]]);
+      assert.deepEqual(palette.slice(5,7), [
         'rgb(18, 52, 86)','rgb(171, 205, 239)']);
       assert.notEqual(palette[7],papers[theme]);
       assert.notEqual(palette[8],papers[theme]);
@@ -1202,6 +1446,15 @@ const { chromium } = require('playwright'),
       assert(await p.locator('#theme').evaluate(el=>el.scrollWidth <= el.clientWidth));
     }
     assert.equal(themeColors.size,6);
+    await p.click('#theme label[data-theme=dark]');
+    assert.equal(await p.getAttribute('html','data-theme'),'dark');
+    await p.emulateMedia({colorScheme:'light'});
+    await p.click('#theme label[data-theme=system]');
+    assert.equal(await p.getAttribute('html','data-theme'),'frost');
+    await p.emulateMedia({colorScheme:'dark'});
+    await p.waitForFunction(()=>document.documentElement.dataset.theme==='dark');
+    await p.emulateMedia({colorScheme:'light'});
+    await p.click('#theme label[data-theme=indigo]');
     await p.evaluate(() => document.getElementById('themeCheck').remove());
     await p.evaluate(()=>receive({op:'preferences',data:{...window.ipc.prefs,theme:'ocean'}}));
     assert(await p.isChecked('#theme input[value=ocean]'));
@@ -1222,7 +1475,7 @@ const { chromium } = require('playwright'),
     await p.click('#prefClose');
     await p.evaluate(()=>window.openAbout());
     assert.equal(await p.textContent('#updatesTitle'),'Nevernote');
-    assert.equal(await p.textContent('#aboutVersion'),'0.0.10');
+    assert.equal(await p.textContent('#aboutVersion'),'0.1.0');
     assert.match(await p.textContent('#aboutBuild'),/Built 2026-12-21/);
     assert(await p.isHidden('#downloadUpdate'));
     assert.equal(await p.textContent('#updateStatus'),'');
@@ -1230,9 +1483,9 @@ const { chromium } = require('playwright'),
     assert(await p.isHidden('#preferences'));
     assert(await p.isVisible('#updatesDialog'));
     assert.equal(await p.evaluate(()=>window.last.op),'checkUpdate');
-    await p.evaluate(()=>receive({op:'updateResult',data:{newer:true,tag:'0.0.11',latest:'0.0.11',digest:'abc'}}));
+    await p.evaluate(()=>receive({op:'updateResult',data:{newer:true,tag:'0.1.1',latest:'0.1.1',digest:'abc'}}));
     await p.click('#downloadUpdate');
-    assert.equal(await p.evaluate(()=>window.last.tag),'0.0.11');
+    assert.equal(await p.evaluate(()=>window.last.tag),'0.1.1');
     assert.equal(await p.innerText('#downloadUpdate'), 'Update and Restart');
     assert(await p.isDisabled('#closeUpdates'));
     await p.evaluate(()=>receive({op:'updateResult',error:'Package verification failed.'}));
@@ -1246,7 +1499,7 @@ const { chromium } = require('playwright'),
     assert(await p.isHidden('#restartNotice'));
     assert.equal(await p.textContent('#updateStatus'),'Finish saving.');
     await p.click('#checkUpdate');
-    await p.evaluate(()=>receive({op:'updateResult',data:{latest:'0.0.10',newer:false}}));
+    await p.evaluate(()=>receive({op:'updateResult',data:{latest:'0.1.0',newer:false}}));
     assert(await p.isHidden('#downloadUpdate'));
     assert.match(await p.textContent('#updateStatus'),/up to date/);
     await p.click('#closeUpdates');
@@ -1291,6 +1544,9 @@ const { chromium } = require('playwright'),
     assert(await p.isHidden('#backupDialog'));
     await p.evaluate(()=>window.openSettings());
     await p.click('#editorTab');
+    assert(await p.isChecked('#floatingToolbar'));
+    await p.uncheck('#floatingToolbar');
+    assert.equal(await p.evaluate(() => window.ipc.prefs.floatingToolbar), false);
     await p.setViewportSize(normalViewport);
     await p.selectOption('#editorSize', '20');
     await p.click('#listTab');
@@ -1423,6 +1679,7 @@ const { chromium } = require('playwright'),
     assert.equal(await p.inputValue('#defaultImportTags'), 'Evernote');
     assert.equal(await p.inputValue('#editorSize'), '17');
     assert(await p.isChecked('#showPreview'));
+    assert(await p.isChecked('#floatingToolbar'));
     await p.keyboard.press('Escape');
     await p.keyboard.press('Meta+,');
     await p.click('#syncTab');
@@ -1431,6 +1688,25 @@ const { chromium } = require('playwright'),
     await p.click('#cancel');
     await p.click('#prefClose');
     await p.evaluate(() => window.createNote());
+    await p.click('#edit');
+    await p.click('#image');
+    await p.fill('#imageUrl','file:///private/test.png');
+    await p.click('#ok');
+    assert.match(await p.innerText('#imageMessage'), /HTTPS/);
+    await p.fill('#imageUrl','https://example.org/photo.png');
+    await p.press('#imageUrl','Enter');
+    const download = await p.evaluate(()=>window.last);
+    assert.equal(download.op,'downloadImage');
+    await p.evaluate(request => receive({op:'imageResult',request,error:'Invalid image'}),download.request);
+    assert.equal(await p.innerText('#imageMessage'),'Invalid image');
+    await p.click('#ok');
+    const embedded = await p.evaluate(() => {
+      const data = document.createElement('canvas').toDataURL();
+      receive({op:'imageResult', request:window.last.request, data});
+      return data;
+    });
+    assert.equal(await p.getAttribute('#edit img','src'),embedded);
+    await p.fill('#edit','');
     await p.fill('#title', 'Image test');
     await p.click('#edit');
     await p.evaluate(async () => {
@@ -1477,7 +1753,8 @@ const { chromium } = require('playwright'),
     await p.click('#title');
     assert(await p.isHidden('#textCaret'));
     await img.click();
-    await p.waitForSelector('#bar');
+    assert.equal(await p.getAttribute('#mediaOpen','aria-label'),'Preview image');
+    await p.waitForSelector('#bar:not([hidden])');
     await p.waitForFunction(
       () =>
         Math.abs(
@@ -1485,6 +1762,7 @@ const { chromium } = require('playwright'),
             document.querySelector('#edit img').getBoundingClientRect().bottom,
         ) < 1,
     );
+    assert.equal(await p.locator('#imageFrame .resizePoint').count(),8);
     const grip = await p.locator('#imageGrip').boundingBox();
     await p.mouse.move(grip.x + 8, grip.y + 8);
     await p.mouse.down();
@@ -1530,17 +1808,26 @@ const { chromium } = require('playwright'),
     await p.click('#previewIn');
     assert.equal(await p.innerText('#previewActual'),'125%');
     assert.equal((await p.locator('#previewImage').boundingBox()).width,500);
-    await p.keyboard.press('0');
+    await p.dblclick('#previewImage');
     assert.equal(await p.innerText('#previewActual'),'100%');
     await p.keyboard.press('Escape');
     await p.waitForSelector('#imagePreview',{state:'hidden'});
     assert.equal(await p.innerHTML('#edit'),beforePreview);
+    await img.click();
+    await p.click('#imageCaption');
+    await p.fill('#captionText','Photo <example>');
+    await p.click('#ok');
+    assert.equal(await p.textContent('#edit [data-caption]'),'Photo <example>');
+    await p.evaluate(()=>window.createNote());
+    await p.click('#list b:text-is("Image test")');
+    assert.equal(await p.textContent('#edit [data-caption]'),'Photo <example>');
     await img.click();
     await p.keyboard.press('Delete');
     assert.equal(await img.count(), 0);
     assert((await p.textContent('#edit')).includes('abc'));
     await p.evaluate(() => document.execCommand('undo'));
     assert.equal(await img.count(), 1);
+    assert.equal(await p.textContent('#edit [data-caption]'),'Photo <example>');
     await p.evaluate(() => window.createNote());
     assert.match(await p.innerText('#createdAt'), /^Today at /);
     const created = await p.getAttribute('#createdAt', 'datetime');
@@ -1765,6 +2052,20 @@ const { chromium } = require('playwright'),
     await graph.click();
     await p.hover('#title');
     assert(await p.isVisible('#imageLayout'));
+    assert.equal(await p.getAttribute('#mediaOpen','aria-label'),'Edit Mermaid diagram');
+    await p.click('#diagramLarge');
+    await p.waitForSelector('#imagePreview[open]');
+    await p.click('#previewActual');
+    assert.equal(await p.innerText('#previewActual'),'100%');
+    await p.click('#previewFit');
+    await p.waitForFunction(() => {
+      const view = document.getElementById('previewViewport');
+      const img = document.getElementById('previewImage');
+      return img.width <= view.clientWidth && img.height <= view.clientHeight &&
+        (img.width === view.clientWidth || img.height === view.clientHeight);
+    });
+    await p.keyboard.press('Escape');
+    await graph.click();
     assert(await p.isVisible('#imageGrip'));
     assert.equal(await p.locator('#imageFrame').evaluate(el => getComputedStyle(el).borderRadius), '8px');
     await p.click('#title');
@@ -1897,11 +2198,11 @@ const { chromium } = require('playwright'),
     }, data);
     for (let i = 0; i < 2; i++) {
       await p.click('#edit');
-      await p.waitForSelector('#bar');
+      await p.waitForSelector('#bar:not([hidden])');
       await p.locator('#list b').filter({hasText:'First'}).click();
       assert(await p.evaluate(() => document.activeElement.closest('#list') !== null &&
         !document.querySelector('#edit').contains(getSelection().anchorNode)));
-      assert(await p.isHidden('#bar'));
+      await p.waitForSelector('#bar',{state:'hidden'});
       assert(await p.isHidden('#textCaret'));
     }
     await p.locator('#list b').filter({hasText:'First'}).dblclick();
@@ -2104,7 +2405,7 @@ const { chromium } = require('playwright'),
       assert.equal(await p.inputValue('#extraTags'), 'Evernote');
       if (extra !== undefined) await p.fill('#extraTags', extra);
       await p.click('#ok');
-      assert(await p.isHidden('#bar'));
+      await p.waitForSelector('#bar',{state:'hidden'});
       assert(await p.isHidden('#textCaret'));
       assert(await p.evaluate(() => !document.activeElement.matches('#edit,#title') &&
         !document.querySelector('#edit').contains(getSelection().anchorNode)));
@@ -2118,7 +2419,7 @@ const { chromium } = require('playwright'),
     assert.match(await p.innerText('#createdAt'),/2024/);
     assert.equal(await p.innerText('#edit strong'),'Example');
     await p.click('#edit strong');
-    await p.waitForSelector('#bar');
+    await p.waitForSelector('#bar:not([hidden])');
     assert(await p.evaluate(() => document.activeElement.id === 'edit'));
     const origin = 'https://example.org/story?a=1&b=2#intro';
     assert.equal(await p.innerText('#edit > p:last-child'), 'Source: ' + origin);

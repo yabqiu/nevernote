@@ -99,6 +99,10 @@ export function exportNote(note, file, names) {
   }
   if (format !== 'md') return { file, html: richDocument(root, head), assets };
   const md = new Turndown({ headingStyle: 'atx', bulletListMarker: '-', codeBlockStyle: 'fenced' });
+  md.addRule('photoCaption', {
+    filter: n => n.matches('[data-photo] > [data-caption]'),
+    replacement: text => block('*' + text + '*'),
+  });
   md.addRule('codeBlock', {
     filter: 'pre',
     replacement: (_, n) => fence(codeLanguage(n), n.textContent),
@@ -275,6 +279,8 @@ function richDocument(root, head) {
 body{max-width:900px;margin:3rem auto;padding:0 6%;font:16px/1.6 system-ui,sans-serif;color:#203047;overflow-wrap:anywhere}
 header{border-bottom:1px solid #dce2eb;margin-bottom:1.5em;padding-bottom:1em;color:#607089;font-size:.85em}
 header h1{color:#152a42;font-size:2em;line-height:1.25;margin:0 0 .4em}
+[data-photo]{display:inline-block;max-width:100%;text-align:center}
+[data-caption]{display:block;font-size:0.9em;color:#596477;margin:4px 0 8px}
 img,table{max-width:100%!important}img{height:auto}table{border-collapse:collapse}
 td,th{border:1px solid #bfcada;padding:.4em .7em}
 pre{background:#f5f7fa;padding:1em;white-space:pre-wrap;overflow-wrap:anywhere;border-radius:6px}

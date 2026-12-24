@@ -2,7 +2,7 @@ import clean from 'dompurify';
 import { marked } from 'marked';
 import Turndown from 'turndown';
 import { splitTags } from './tags.js';
-import { codeLanguage } from './code-blocks.js';
+import { codeLanguage, copyText } from './code-blocks.js';
 
 const $ = (id) => document.getElementById(id);
 const cleanName = (name) =>
@@ -34,7 +34,7 @@ const fence = (lang, code) => {
   );
 };
 
-export function exportNote(note, file, names) {
+export function exportNote(note, file, names, clipboard = false) {
   const format = file.split('.').pop();
   const assets = [];
   const head = {
@@ -68,6 +68,10 @@ export function exportNote(note, file, names) {
   for (const item of root.querySelectorAll('img, a[data-attachment]')) {
     const data = item.dataset.attachment || item.getAttribute('src') || '';
     if (!data.startsWith('data:')) continue;
+    if (clipboard) {
+      if (item.tagName === 'A') item.replaceWith(item.dataset.filename || item.textContent || 'Attachment');
+      continue;
+    }
     if (format !== 'md' && item.tagName === 'IMG') continue;
     const match = /^data:([^;,]+)(?:;[^,]*)?;base64,([\s\S]*)$/i.exec(data);
     if (!match) throw Error('Unsupported inline file in ' + file);
@@ -152,19 +156,66 @@ export function setupExport(send, state) {
     choose.disabled = start.disabled = true;
     send('exportFolder');
   };
-  format.onchange = () => {
-    $('pdfHint').hidden = format.value !== 'pdf';
-  };
-  let batch, selections;
+  const clipboard = $('exportClipboard');
+  let batch, selections, singleNote;
   const option = (value) => scope.querySelector('option[value="' + value + '"]');
-  scope.onchange = () => {
+  function refresh() {
+    const pdf = format.value === 'pdf';
+    if (pdf) clipboard.checked = false;
+    clipboard.disabled = pdf;
+    $('pdfHint').hidden = !pdf;
+    $('exportDestination').hidden = $('fileExportHint').hidden = clipboard.checked;
+    $('clipboardHint').hidden = !clipboard.checked;
+    start.textContent = clipboard.checked ? 'Copy' : 'Export';
     const empty = !selections[scope.value]?.length;
-    start.disabled = empty || !destination;
+    start.disabled = empty || (!clipboard.checked && !destination);
     report.textContent = empty ? 'No notes to export.' : '';
-  };
-  window.openMarkdownExport = () => {
-    const { ready, id, keys, results } = state();
+  }
+  format.onchange = clipboard.onchange = scope.onchange = refresh;
+  function finish(message) {
+    batch = null;
+    choose.disabled = format.disabled = false;
+    scope.disabled = singleNote;
+    refresh();
+    report.textContent = message;
+    cancel.textContent = 'Close';
+  }
+  async function copySelection(job, loaded) {
+    try {
+      const parts = job.parts;
+      while (job.index < job.list.length) {
+        const key = job.list[job.index];
+        const note = loaded ?? job.notes[key];
+        loaded = null;
+        if (note.summaryOnly) {
+          send('exportSource', {id:key, clipboard:true});
+          return;
+        }
+        const doc = exportNote(note, 'note.' + format.value, new Map(), true);
+        parts.push(doc.markdown ?? doc.html);
+        report.textContent = 'Preparing ' + ++job.index + ' / ' + job.list.length;
+      }
+      // Keep a single HTML document with one section per note.
+      const text = format.value === 'md' ? parts.join('\n') :
+        parts.map((html,i) => {
+          if (i) html = html.slice(html.indexOf('<body>') + 6);
+          return i === parts.length - 1 ? html : html.slice(0,html.lastIndexOf('</body>'));
+        }).join('\n<hr>\n');
+      const copied = await copyText(text);
+      if (job === batch) finish(copied ? 'Copied to clipboard.' : 'Could not access the clipboard. Try again.');
+    } catch (e) {
+      if (job === batch) finish(e.message);
+    }
+  }
+  window.openMarkdownExport = (target) => {
+    const { ready, id: active, keys, results, notes } = state();
+    const id = target ?? active;
+    if (target != null && (!notes[target] || notes[target].deleted)) return;
+    option('current').textContent = target != null ? notes[target].title || 'Untitled' : 'Current note';
+    singleNote = target != null;
+    scope.disabled = singleNote;
     if (!ready || document.querySelector('dialog[open]')) return;
+    clipboard.checked = false;
     destination = null;
     path.textContent = 'No folder selected';
     selections = { current: id ? [id] : [], results, all: keys };
@@ -173,13 +224,13 @@ export function setupExport(send, state) {
     option('results').textContent =
       'Current search results' + (results ? ' (' + results.length + ')' : '');
     option('all').textContent = 'All notes (' + keys.length + ', excluding Trash)';
-    scope.value = results ? 'results' : id ? 'current' : 'all';
+    scope.value = target != null ? 'current' : results ? 'results' : id ? 'current' : 'all';
     scope.onchange();
     cancel.textContent = 'Cancel';
     panel.showModal();
   };
   start.onclick = () => {
-    if (!destination || batch) return;
+    if ((!destination && !clipboard.checked) || batch) return;
     const { notes } = state();
     const list = selections[scope.value];
     if (!list?.length || list.some((key) => !notes[key] || notes[key].deleted)) {
@@ -189,6 +240,11 @@ export function setupExport(send, state) {
     batch = { list, index: 0, notes: { ...notes } };
     start.disabled = choose.disabled = scope.disabled = format.disabled = true;
     cancel.textContent = 'Cancel';
+    clipboard.disabled = true;
+    if (clipboard.checked) {
+      batch.parts = [];
+      return copySelection(batch);
+    }
     send('exportBegin', {
       format: format.value,
       titles: list.map(k => (notes[k].title || 'Untitled').normalize('NFC')),
@@ -210,12 +266,12 @@ export function setupExport(send, state) {
       return;
     }
     if (!batch) return;
+    if (batch.parts) {
+      if (error || !data?.source) return finish(error || 'Note unavailable.');
+      return copySelection(batch,data.source);
+    }
     if (error || data?.done || data?.cancelled) {
-      batch = null;
-      choose.disabled = scope.disabled = format.disabled = start.disabled = false;
-      report.textContent = error || (data.done ? 'Exported to ' + data.path : 'Export cancelled.');
-      cancel.textContent = 'Close';
-      return;
+      return finish(error || (data.done ? 'Exported to ' + data.path : 'Export cancelled.'));
     }
     if (data?.files) batch.names = new Map(batch.list.map((key,i) => [key,data.files[i]]));
     const { names, list, index, notes } = batch;
@@ -232,9 +288,7 @@ export function setupExport(send, state) {
       });
     } catch (e) {
       send('exportCancel');
-      batch = null;
-      choose.disabled = scope.disabled = format.disabled = start.disabled = false;
-      report.textContent = e.message;
+      finish(e.message);
     }
   };
 }

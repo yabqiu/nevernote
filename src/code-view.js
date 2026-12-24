@@ -89,8 +89,10 @@ export function codeView(edit, populate, change, copy) {
       lines.style.left = box.left + 'px';
       lines.style.top = Math.max(area.top,box.top) + 'px';
       lines.style.height = Math.min(area.bottom,box.bottom) - Math.max(area.top,box.top) + 'px';
-      const offset = box.top - Math.max(area.top,box.top) + parseFloat(getComputedStyle(pre).paddingTop);
-      const lineHeight = parseFloat(getComputedStyle(pre).lineHeight);
+      const zoom = parseFloat(edit.style.zoom) || 1;
+      const offset = box.top - Math.max(area.top,box.top) + parseFloat(getComputedStyle(pre).paddingTop)*zoom;
+      const lineHeight = parseFloat(getComputedStyle(pre).lineHeight)*zoom;
+      lines.style.lineHeight = lineHeight + 'px';
       const range = document.createRange();
       const walker = document.createTreeWalker(pre, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
       let number = 1, start = true, last = offset - lineHeight;
@@ -126,6 +128,7 @@ export function codeView(edit, populate, change, copy) {
     gutter.append(output);
   }
   new MutationObserver(schedule).observe(pane,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['class','hidden','style']});
+  new MutationObserver(schedule).observe(document.documentElement,{attributeFilter:['style']});
   new ResizeObserver(schedule).observe(edit);
   edit.addEventListener('scroll',schedule,true);
   edit.addEventListener('load',schedule,true);

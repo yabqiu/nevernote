@@ -1,3 +1,4 @@
+import { indentCode } from './code-indent.js';
 import { codeView } from './code-view.js';
 import { terraform, isTerraform } from './terraform.js';
 import { setupFormat } from './format-code.js';
@@ -13,6 +14,7 @@ hl.registerLanguage('terraform', terraform);
 
 function canonicalLanguage(language) {
   switch (language.toLowerCase()) {
+    case 'text': return 'plaintext';
     case 'php-template': return 'php';
     case 'docker':
     case 'dockerfile': return 'dockerfile';
@@ -23,7 +25,12 @@ function canonicalLanguage(language) {
   }
 }
 
-const languageLabel = lang => lang === 'cmake' ? 'CMakeLists' : lang === 'dockerfile' ? 'Dockerfile' : lang;
+const languageLabels = new Map([
+  ['cmake', 'CMakeLists'],
+  ['dockerfile', 'Dockerfile'],
+  ['plaintext', 'text'],
+]);
+const languageLabel = lang => languageLabels.get(lang) ?? lang;
 
 export function codeLanguage(pre) {
   const code = pre.querySelector('code');
@@ -199,6 +206,10 @@ function paintLive(pre) {
 
 async function copyCodeText(pre) {
   const text = pre.innerText.replace(/\n$/, m => pre.lastChild?.nodeName === 'BR' ? '' : m);
+  return copyText(text);
+}
+
+export async function copyText(text) {
   let copied = false;
   try {
     await navigator.clipboard.writeText(text);
@@ -305,10 +316,7 @@ export function codeBlocks(edit, save, replaceCode) {
       e.preventDefault();
       if (!pre.nextSibling) pre.insertAdjacentHTML('afterend', '<p><br></p>');
       getSelection().collapse(pre.nextSibling, 0);
-    } else if (e.key === 'Tab' && !e.shiftKey) {
-      e.preventDefault();
-      document.execCommand('insertText', false, '    ');
-    }
+    } else indentCode(e,pre);
   });
   // Do not re-highlight dialog edits on blur. That would detach WebKit's undo nodes.
   return (apply) => {
@@ -356,7 +364,7 @@ function detectLanguage(text) {
 
 function languageOptions(select, language) {
   select.replaceChildren();
-  const languages = [...hl.listLanguages(), 'html'].sort();
+  const languages = [...hl.listLanguages(), 'html'].sort((a, b) => languageLabel(a).localeCompare(languageLabel(b)));
   if (language !== 'auto' && !languages.includes(language)) languages.unshift(language);
   select.add(new Option('Auto-detect', 'auto'));
   for (const lang of languages) select.add(new Option(languageLabel(lang), lang));
@@ -408,6 +416,7 @@ export function setupCodeEditor(existing) {
     preview.append('\n');
     align();
   }
+  field.onkeydown = event => indentCode(event);
   field.onscroll = align;
   field.oninput = () => {
     if (select.value !== 'auto') return paint();

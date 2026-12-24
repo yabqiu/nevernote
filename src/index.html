@@ -191,6 +191,7 @@
     #syncDetails {display:grid; grid-template-columns:auto 1fr; gap:5px 14px; padding:10px 12px; border-radius:8px; background:var(--ui-rail,#f5f7fc); font-size:12px; margin:0 0 10px}
     #syncDetails dt {color:var(--ui-muted,#616e89)}
     #syncDetails dd {margin:0; text-align:right}
+    ::highlight(search-result) {background-color:var(--ui-active);color:var(--ui-text)}
     #trashPanel {width:min(600px,92vw)}
     #trashPanel h2, #exportPanel h2 {margin:0}
     #trashRows {overflow:auto; max-height:55vh; margin:16px 0; color:var(--ui-muted,#616e89)}
@@ -203,6 +204,8 @@
     #exportPanel {width:min(440px,92vw)}
     #exportPanel label {display:block; margin-top:14px}
     #exportPanel select {width:100%; margin-top:8px}
+    #exportPanel #clipboardOption {display:flex;align-items:center;gap:8px}
+    #clipboardOption input {width:16px;height:16px;margin:0;accent-color:var(--ui-accent)}
     #exportDestination {display:flex;align-items:center;gap:12px;margin-top:16px}
     #exportPath {flex:1;min-width:0;overflow-wrap:anywhere;font-size:13px;color:var(--ui-muted,#616e89)}
     #exportPanel p, #exportReport {overflow-wrap:anywhere; font-size:13px; color:var(--ui-muted,#616e89)}
@@ -238,33 +241,38 @@
       background: var(--ui-active, #e2e8ff);
       box-shadow: inset 3px 0 var(--ui-accent, #5963d8);
     }
-    #list > div[data-key]:hover > button:first-child { padding-right: 40px; }
-    #list .result:hover > div:first-child { padding-right: 32px; }
-    #list > [data-key]:not(:hover) > .deleteNote { visibility: hidden; }
-    #list .deleteNote {
-      position: absolute;
-      top: 11px;
-      right: 6px;
-      display: grid;
-      place-items: center;
-      width: 28px;
-      height: 28px;
-      padding: 0;
-      border: none;
-      color: var(--ui-muted, #606b90);
-    }
     .hidePreview.hideDate #list > div[data-key] > button:first-child {
       padding-block: 7px;
     }
-    .hidePreview.hideDate #list > div[data-key] > .deleteNote {
-      top: 50%;
-      transform: translateY(-50%);
+    #list > [data-key]:not(.result) > button:first-child b {margin-right:24px}
+    #list .result > div:first-child {padding-right:34px}
+    #list [data-key] > .noteMore {
+      position:absolute; top:11px; right:6px; width:26px; height:26px;
+      display:grid; place-items:center; padding:0; border:0; border-radius:6px;
+      color:var(--ui-muted); opacity:0; pointer-events:none;
     }
-    #list .result .deleteNote { top: 8px; }
-    #list .deleteNote:hover, #list .deleteNote:focus-visible {
-      color: #b33544;
-      background: #ffebee;
+    #list .result > .noteMore {top:9px}
+    .hidePreview.hideDate #list [data-key]:not(.result) > .noteMore {top:50%;transform:translateY(-50%)}
+    #list [data-key]:is(:hover,.menuTarget) > .noteMore,
+    #list [data-key] > .noteMore:focus-visible {opacity:1;pointer-events:auto}
+    #list [data-key] > .noteMore:is(:hover,[aria-expanded=true]) {
+      background:color-mix(in srgb,var(--ui-text) 9%,transparent);color:var(--ui-text)
     }
+    #list .menuTarget {background:var(--ui-hover);border-radius:8px}
+    #noteMenu {
+      position:fixed;z-index:1000;padding:5px;border:1px solid var(--ui-line);
+      border-radius:10px;background:var(--ui-paper);color:var(--ui-text);
+      box-shadow:0 6px 24px #10182824,0 1px 4px #10182812;
+    }
+    #noteMenu button {
+      display:flex;align-items:center;gap:10px;width:100%;padding:7px 14px 7px 9px;
+      background:transparent;border:0;border-radius:6px;font-size:13px;color:inherit;
+    }
+    #noteMenu svg {width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+    #noteMenu button:is(:hover,:focus-visible) {background:var(--ui-hover)}
+    #noteMenu hr {margin:4px 6px;border:0;border-top:1px solid var(--ui-line)}
+    #noteMenu #noteTrash {color:#b33544}
+    :root[data-theme="dark"] #noteMenu #noteTrash {color:#ff959b}
     #list small:last-child {
       color: var(--ui-strong, #4c56a6);
     }
@@ -433,9 +441,9 @@
       box-shadow: 0 2px 6px #17214226;
     }
     #edit.resizingColumns, #edit.resizingColumns * { cursor: col-resize !important; }
+    #edit :is(td, th) { font-size: inherit; vertical-align: top; }
     #edit th { background: var(--ui-hover, #eef1fc); text-align:left; }
     #edit td { background-color: var(--ui-paper, #fbfbff); }
-    #edit :is(td, th) { vertical-align: top; }
     #tablePicker {
       position: fixed;
       z-index: 20;
@@ -589,7 +597,7 @@
     }
     #edit {
       outline: none;
-      font: 17px/1.75 system-ui;
+      font: 16px/1.75 system-ui;
       overflow-wrap: anywhere;
       padding: 0 2px 10px;
     }
@@ -617,6 +625,7 @@
       font: 14px/1.6 monospace;
     }
     #edit pre {
+      font-size: var(--code-size, 14px);
       background: color-mix(in srgb, var(--ui-accent, #5055ca) 4%, var(--ui-paper, white));
       padding: 12px 16px;
       overflow:auto;
@@ -625,7 +634,7 @@
     .codeNumbers #edit pre {padding-left:56px}
     #lineGutter > div {border-radius:8px 0 0 8px;position:fixed;pointer-events:none;overflow:hidden;width:44px;z-index:1;
       background:color-mix(in srgb,var(--ui-accent) 4%,var(--ui-paper));color:var(--ui-muted);
-      font:12px/22.4px ui-monospace,monospace;text-align:right;user-select:none}
+      font:12px/normal ui-monospace,monospace;text-align:right;user-select:none}
     #lineGutter span {position:absolute;right:0}
     #codeTools {position:fixed;display:flex;align-items:center;z-index:5;gap:3px;width:max-content;
       border-radius:7px;color:var(--ui-muted);font:12px system-ui;
@@ -1362,8 +1371,11 @@
     .hideDate #list small:last-child {
       display: none;
     }
+    #edit, #edit table { font-size: var(--editor-size, 16px); }
+    #edit h1 { font-size: 28px; }
+    #edit h2 { font-size: 24px; }
+    #edit h3 { font-size: 20px; }
     #edit {
-      font-size: var(--editor-size, 17px);
       line-height: var(--editor-spacing, 1.75);
       font-family: var(--editor-font, system-ui);
     }
@@ -1747,7 +1759,7 @@
       background: transparent;
       white-space: pre;
       overflow-wrap: normal;
-      font: 14px/22px Menlo, monospace;
+      font: var(--code-size, 14px)/1.6 Menlo, monospace;
       font-variant-ligatures: none;
       tab-size: 4;
     }
@@ -2372,6 +2384,12 @@
     <output id="tableSize"></output>
     <button id="customTable">Custom size…</button>
   </div>
+  <div id="noteMenu" role="menu" aria-label="Note actions" hidden>
+    <button role="menuitem" id="noteOpen"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M13 5H4v15h15v-9M12 12l9-9m-7 0h7v7"/></svg>Open in New Window</button>
+    <button role="menuitem" id="noteExport"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 15V3m-5 5 5-5 5 5M4 13v8h16v-8"/></svg>Export</button>
+    <hr>
+    <button role="menuitem" id="noteTrash"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></svg>Move to Trash</button>
+  </div>
   <div id="lineGutter" aria-hidden="true"></div>
   <div id="codeTools" hidden>
     <select id="codeLabel" aria-label="Code block language" title="Change language"></select>
@@ -2552,6 +2570,7 @@
         <label id="floatingPref">Floating selection toolbar<input id="floatingToolbar" type="checkbox" checked /></label>
         <p id="toolbarHint"></p>
         <label>Word count and reading time<input id="showStats" type="checkbox" checked></label>
+        <label>Code block font size<select id="codeSize"></select></label>
         <label>Code line numbers<input id="codeNumbers" type="checkbox"></label>
         <label>Wrap long code lines<input id="wrapCode" type="checkbox" checked></label>
         <label
@@ -2732,7 +2751,7 @@
   </dialog>
   <dialog id="exportPanel" aria-labelledby="exportHeading">
     <h2 id="exportHeading">Export notes</h2>
-    <p>Save notes directly in the selected folder using their titles. Duplicate names get a number. Exported files and attachments are not encrypted.</p>
+    <p id="fileExportHint">Save notes directly in the selected folder using their titles. Duplicate names get a number. Exported files and attachments are not encrypted.</p>
     <label>Format<select id="exportFormat">
       <option value="md">Markdown (.md)</option>
       <option value="html">HTML (.html)</option>
@@ -2743,6 +2762,8 @@
       <option value="results">Current search results</option>
       <option value="all">All notes (excluding Trash)</option>
     </select></label>
+    <label id="clipboardOption"><input type="checkbox" id="exportClipboard"> Copy to clipboard only</label>
+    <p id="clipboardHint" hidden>Copies unencrypted source text. Images are embedded and attachments are listed by name. No files are created.</p>
     <p id="pdfHint" hidden>PDF uses a local copy of Chrome or Edge. Attachments are saved alongside each PDF.</p>
     <div id="exportDestination">
       <span id="exportPath" aria-live="polite">No folder selected</span>
@@ -2780,10 +2801,11 @@
         <h3>Getting started</h3>
         <p>Use Cmd on macOS and Ctrl on Windows for the shortcuts below.</p>
         <p>Choose <b>File → New Note</b> (Cmd/Ctrl+N), enter a title and start writing. Changes save automatically. Add tags at the bottom of the note.</p>
-        <p>Drag the sidebar divider to resize it. Double-click the divider or use its arrow to hide or show the sidebar. Double-click a note in the sidebar to open it in a separate window. Choose a title from the <b>Windows</b> menu to switch windows. In the main window, use <b>View → Notes Overview</b> to return home. To recover a deleted note, open Trash and choose Restore.</p>
+        <p>Drag the sidebar divider to resize it. Double-click the divider or use its arrow to hide or show the sidebar. Double-click a note in the sidebar to open it in a separate window. Choose a title from the <b>Windows</b> menu to switch windows. In the main window, use <b>View → Notes Overview</b> to return home. Click the three dots on a sidebar note to open it in a new window, export it or move it to Trash. Selecting a search result highlights the first matching passage. To recover a deleted note, open Trash and choose Restore.</p>
       </section>
       <section id="guidePanel1" role="tabpanel" aria-labelledby="guideTab1" tabindex="0" hidden>
         <h3>Search and tags</h3>
+        <p>Press Cmd/Ctrl and + or − to zoom the editor. Cmd/Ctrl+0 resets zoom. In code blocks and the code editor, use Tab to indent and Shift+Tab to outdent one or more lines.</p>
         <p>Press <b>Cmd/Ctrl+Shift+F</b> to search titles, text and tags. Use <b>Cmd/Ctrl+F</b> to find text in the current note.</p>
         <p><code>Java Spring</code> matches both words. Use <code>"Spring Boot"</code> for an exact phrase or <code>title:Java</code> to search titles only.</p>
         <p><code>#Java #Spring</code> requires both tags. Try <code>#Java lambda</code> to search within notes tagged Java.</p>

@@ -787,7 +787,7 @@ pub fn run(default_path: PathBuf) {
                         }
                     }
                     let result = unlocked.and_then(|_| {
-                        if op == "exportSource" && view.export.is_some() {
+                        if op == "exportSource" && (view.export.is_some() || msg["clipboard"] == true) {
                             let key = msg["id"].as_str().ok_or("Missing note ID")?;
                             let mut data = store.handle(&json!({"op":"loadOne","id":key}), &path)?;
                             if data[key].is_null() || data[key]["deleted"] == true {

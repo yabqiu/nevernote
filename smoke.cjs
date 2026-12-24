@@ -5,7 +5,7 @@ const { chromium } = require('playwright'),
   const b = await chromium.launch({ channel: 'chrome' });
   try {
     const p = await b.newPage();
-    await p.evaluate(() => { window.appVersion = '0.1.1'; window.buildTime = '2026-12-21 12:00:00 CST'; });
+    await p.evaluate(() => { window.appVersion = '0.1.2'; window.buildTime = '2026-12-21 12:00:00 CST'; });
     p.setDefaultTimeout(3000);
     p.on('pageerror', console.error);
     await p.evaluate(
@@ -566,6 +566,7 @@ const { chromium } = require('playwright'),
     await p.fill('#source','const abc={id:1}');
     await p.keyboard.press('Alt+Shift+f');
     await p.waitForFunction(()=>document.querySelector('#source').value.includes('const abc = { id: 1 }'));
+    assert.equal(await p.textContent('#lang option[value="plaintext"]'),'text');
     assert.equal(await p.locator('#lang option[value="php-template"]').count(),0);
     assert.equal(await p.locator('#lang option[value="php"]').count(),1);
     for (const [name,source,keyword] of [
@@ -632,6 +633,9 @@ const { chromium } = require('playwright'),
     await p.evaluate(() => window.createNote());
     await p.evaluate(()=>window.openSettings());
     await p.click('#editorTab');
+    assert.equal(await p.inputValue('#codeSize'),'14');
+    await p.selectOption('#codeSize','18');
+    assert.equal(await p.evaluate(()=>window.ipc.prefs.codeSize),'18');
     await p.check('#codeNumbers');
     await p.uncheck('#wrapCode');
     await p.uncheck('#showStats');
@@ -639,6 +643,9 @@ const { chromium } = require('playwright'),
     assert(await p.isHidden('#noteStats'));
     await p.evaluate(()=>document.getElementById('edit').innerHTML='<pre><code class="language-java">'+ 'int x;\n'.repeat(15) +'</code></pre>');
     await p.waitForSelector('#lineGutter span');
+    assert.equal(await p.locator('#edit pre code').evaluate(el=>getComputedStyle(el).fontSize),'18px');
+    assert.equal(await p.locator('#lineGutter span').first().evaluate(el=>getComputedStyle(el).lineHeight),
+      await p.locator('#edit pre').evaluate(el=>getComputedStyle(el).lineHeight));
     assert.equal(await p.locator('#lineGutter span').first().innerText(),'1');
     assert.equal(await p.locator('#edit pre').evaluate(e=>getComputedStyle(e).whiteSpace),'pre');
     await p.hover('#edit pre');
@@ -660,6 +667,7 @@ const { chromium } = require('playwright'),
       await p.selectOption('#codeLabel',{label:name});
       assert.equal(await p.textContent('#edit pre'),fullSource);
     }
+    assert.equal(await p.textContent('#codeLabel option[value="plaintext"]'),'text');
     await p.selectOption('#codeLabel','plaintext');
     assert(await p.isHidden('#modal'));
     assert.equal(await p.textContent('#edit pre code.language-plaintext'),fullSource);
@@ -668,11 +676,15 @@ const { chromium } = require('playwright'),
     assert(await p.isVisible('#edit pre .hljs-type, #edit pre .hljs-keyword'));
     assert((await p.locator('#edit pre').boundingBox()).height > 180);
     await p.dblclick('#edit pre');
+    for (const selector of ['#source','#codePreview'])
+      assert.equal(await p.locator(selector).evaluate(el=>getComputedStyle(el).fontSize),'18px');
     await p.waitForSelector('#source');
     assert.equal(await p.inputValue('#lang'),'java');
     await p.click('#cancel');
     await p.evaluate(()=>window.openSettings());
     await p.click('#editorTab');
+    assert.equal(await p.inputValue('#codeSize'),'18');
+    await p.selectOption('#codeSize','14');
     await p.uncheck('#codeNumbers');
     await p.check('#wrapCode');
     await p.check('#showStats');
@@ -768,6 +780,20 @@ const { chromium } = require('playwright'),
     await p.fill('#tableTools input[type=color]','#ff0000');
     assert.equal(await p.locator('#columnWidth').count(),0);
     const gridTable = p.locator('#edit table');
+    await gridTable.evaluate(table => {
+      const edit = document.getElementById('edit');
+      const previous = edit.style.getPropertyValue('--editor-size');
+      try {
+        for (const size of ['16px', '20px']) {
+          edit.style.setProperty('--editor-size', size);
+          for (const el of [edit, table, ...table.querySelectorAll('td,th')]) {
+            if (getComputedStyle(el).fontSize !== size) throw Error(el.tagName + ' text size mismatch');
+          }
+        }
+      } finally {
+        edit.style.setProperty('--editor-size', previous);
+      }
+    });
     const full = (await gridTable.boundingBox()).width;
     await openTableMenu();
     const slider = await p.locator('#tableWidth').boundingBox();
@@ -1064,6 +1090,9 @@ const { chromium } = require('playwright'),
       await p.selectOption('#heading', style);
       assert.equal(await p.inputValue('#heading'), style);
       assert.equal(await p.innerText('#edit ' + style), 'abc');
+      const px = {h1: 28, h2: 24, h3: 20, p: 16}[style];
+      assert.equal(await p.locator('#edit ' + style).evaluate(el => getComputedStyle(el).fontSize), px + 'px');
+      assert.equal(await p.inputValue('#size'), String(px));
     }
     await p.fill('#edit', 'First');
     await p.selectOption('#heading', 'h2');
@@ -1377,7 +1406,7 @@ const { chromium } = require('playwright'),
         2,
       ),
     );
-    await p.waitForFunction(() => document.querySelector('#size').value === '17');
+    await p.waitForFunction(() => document.querySelector('#size').value === '16');
     await p.selectOption('#size', '22');
     await p.keyboard.type('abc');
     assert.equal(
@@ -1401,7 +1430,7 @@ const { chromium } = require('playwright'),
       const sizes = [];
       while (nodes.nextNode()) sizes.push(...Array(nodes.currentNode.length).fill(getComputedStyle(nodes.currentNode.parentElement).fontSize));
       return [...new Set(sizes.slice(0,5)), ...new Set(sizes.slice(5,14)), ...new Set(sizes.slice(14))];
-    }), ['17px','28px','17px']);
+    }), ['16px','28px','16px']);
     assert.equal(await p.locator('#preferencesButton, #sidebarToggle').count(), 0);
     await p.keyboard.press('Meta+,');
     await p.waitForSelector('#preferences');
@@ -1475,7 +1504,7 @@ const { chromium } = require('playwright'),
     await p.click('#prefClose');
     await p.evaluate(()=>window.openAbout());
     assert.equal(await p.textContent('#updatesTitle'),'Nevernote');
-    assert.equal(await p.textContent('#aboutVersion'),'0.1.1');
+    assert.equal(await p.textContent('#aboutVersion'),'0.1.2');
     assert.match(await p.textContent('#aboutBuild'),/Built 2026-12-21/);
     assert(await p.isHidden('#downloadUpdate'));
     assert.equal(await p.textContent('#updateStatus'),'');
@@ -1483,9 +1512,9 @@ const { chromium } = require('playwright'),
     assert(await p.isHidden('#preferences'));
     assert(await p.isVisible('#updatesDialog'));
     assert.equal(await p.evaluate(()=>window.last.op),'checkUpdate');
-    await p.evaluate(()=>receive({op:'updateResult',data:{newer:true,tag:'0.1.2',latest:'0.1.2',digest:'abc'}}));
+    await p.evaluate(()=>receive({op:'updateResult',data:{newer:true,tag:'0.1.3',latest:'0.1.3',digest:'abc'}}));
     await p.click('#downloadUpdate');
-    assert.equal(await p.evaluate(()=>window.last.tag),'0.1.2');
+    assert.equal(await p.evaluate(()=>window.last.tag),'0.1.3');
     assert.equal(await p.innerText('#downloadUpdate'), 'Update and Restart');
     assert(await p.isDisabled('#closeUpdates'));
     await p.evaluate(()=>receive({op:'updateResult',error:'Package verification failed.'}));
@@ -1499,7 +1528,7 @@ const { chromium } = require('playwright'),
     assert(await p.isHidden('#restartNotice'));
     assert.equal(await p.textContent('#updateStatus'),'Finish saving.');
     await p.click('#checkUpdate');
-    await p.evaluate(()=>receive({op:'updateResult',data:{latest:'0.1.1',newer:false}}));
+    await p.evaluate(()=>receive({op:'updateResult',data:{latest:'0.1.2',newer:false}}));
     assert(await p.isHidden('#downloadUpdate'));
     assert.match(await p.textContent('#updateStatus'),/up to date/);
     await p.click('#closeUpdates');
@@ -1677,7 +1706,7 @@ const { chromium } = require('playwright'),
     await p.click('#prefReset');
     assert.equal(await p.getAttribute('html','data-theme'),'indigo');
     assert.equal(await p.inputValue('#defaultImportTags'), 'Evernote');
-    assert.equal(await p.inputValue('#editorSize'), '17');
+    assert.equal(await p.inputValue('#editorSize'), '16');
     assert(await p.isChecked('#showPreview'));
     assert(await p.isChecked('#floatingToolbar'));
     await p.keyboard.press('Escape');
@@ -2203,6 +2232,46 @@ const { chromium } = require('playwright'),
     assert.deepEqual(await p.locator('#edit').boundingBox(), editorBounds);
     assert.equal(await p.innerText('#edit'),'C++ and c++');
     await p.evaluate(() => {
+      const data = {
+        long: {title:'Long',tags:'',text:'Needle',html:'<p>Before</p>'.repeat(100)+'<p>Nee<b>dle</b></p>'+'<p>After</p>'.repeat(30),time:10},
+        short: {title:'Short',tags:'',text:'Test',html:'<p>Test</p>',time:9}
+      };
+      window.ipc.notes = data;
+      receive({op:'load',data});
+    });
+    await p.click('#list [data-key="short"] b');
+    await p.fill('#search','needle');
+    await p.click('#list .result b');
+    assert(await p.locator('#edit').evaluate(el=>el.scrollTop>0));
+    assert.equal(await p.evaluate(()=>[...CSS.highlights.get('search-result')][0].toString()),'Needle');
+    assert.equal(await p.locator('#recentPanel').count(),0);
+    await p.fill('#search','');
+    await p.click('#list [data-key="short"] b');
+    assert.equal(await p.inputValue('#title'),'Short');
+    await p.focus('#edit');
+    await p.keyboard.press('Meta+=');
+    assert.equal(await p.locator('#edit').evaluate(el=>el.style.zoom),'1.1');
+    await p.keyboard.press('Meta+0');
+    assert.equal(await p.innerHTML('#edit'),'<p>Test</p>');
+    await p.evaluate(()=>{
+      const el=document.querySelector('#edit');
+      el.innerHTML='<pre><code class="language-java"><span>abc</span>\ndef\nxyz</code></pre>';
+      const c=el.querySelector('code');
+      getSelection().setBaseAndExtent(c.firstChild.firstChild,1,c.lastChild,3);
+    });
+    await p.keyboard.press('Tab');
+    assert.equal(await p.textContent('#edit pre'),'    abc\n    def\nxyz');
+    await p.keyboard.press('Shift+Tab');
+    assert.equal(await p.textContent('#edit pre'),'abc\ndef\nxyz');
+    await p.dblclick('#edit pre');
+    await p.fill('#source','abc\ndef');
+    await p.locator('#source').selectText();
+    await p.keyboard.press('Tab');
+    assert.equal(await p.inputValue('#source'),'    abc\n    def');
+    await p.keyboard.press('Shift+Tab');
+    assert.equal(await p.inputValue('#source'),'abc\ndef');
+    await p.click('#cancel');
+    await p.evaluate(() => {
       const data = Object.fromEntries(['A','B','C','D','E'].map((title, i) =>
         [title, {title, tags:'', text:title === 'D' ? 'other' : 'match', html:'', time:100-i}]));
       window.ipc.notes = data;
@@ -2213,7 +2282,8 @@ const { chromium } = require('playwright'),
       const row = p.locator('#list > [data-key="' + title + '"]');
       await row.locator('b').click();
       await row.hover();
-      await row.locator('.deleteNote').click();
+      await row.locator('.noteMore').click();
+      await p.click('#noteTrash');
       await p.click('#ok');
       await p.waitForSelector('#list .removing', { state: 'detached' });
       assert.equal(await p.inputValue('#title'), expected);
@@ -2278,6 +2348,22 @@ const { chromium } = require('playwright'),
     assert.equal(await child.inputValue('#title'), 'First');
     await child.evaluate(() => window.openMarkdownExport());
     await child.selectOption('#exportScope', 'all');
+    await child.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{
+      writeText: async text=>{window.copiedText=text;}
+    }}));
+    await child.check('#exportClipboard');
+    assert(await child.isHidden('#exportDestination'));
+    await child.click('#startExport');
+    await child.waitForFunction(()=>window.copiedText?.includes('Beta'));
+    assert.match(await child.evaluate(()=>window.copiedText),/title: "First"/);
+    await child.selectOption('#exportFormat','html');
+    await child.click('#startExport');
+    await child.waitForFunction(()=>window.copiedText.startsWith('<!doctype html>'));
+    assert.match(await child.evaluate(()=>window.copiedText),/First[\s\S]*Beta|Beta[\s\S]*First/);
+    await child.selectOption('#exportFormat','pdf');
+    assert(await child.isDisabled('#exportClipboard'));
+    assert(await child.isDisabled('#startExport'));
+    await child.selectOption('#exportFormat','md');
     await child.click('#chooseExportFolder');
     await child.click('#startExport');
     assert(await child.evaluate(() => JSON.stringify(window.secondExport)?.includes('Beta')));
@@ -2303,22 +2389,55 @@ const { chromium } = require('playwright'),
     assert.equal(await child.inputValue('#title'), 'Changed in main');
     await child.close();
     await p.hover('#list .active');
-    await p.click('#list .active .deleteNote');
+    await p.click('#list .active .noteMore');
+    await p.click('#noteTrash');
     assert.match(await p.innerText('#label'), /Changed in main/);
     const modalAnimation = () => p.locator('#modal').evaluate(el => getComputedStyle(el).animationName);
     assert.equal(await modalAnimation(), 'confirmNoteIn');
     await p.click('#cancel');
     assert.equal(await p.locator('#list b').count(), 2);
     const other = p.locator('#list > div[data-key="b"]');
+    const more = other.locator('.noteMore');
+    const titleBox = await other.locator('b').boundingBox();
     await other.hover();
-    assert(await p.isHidden('#list .active .deleteNote'));
-    await other.locator('.deleteNote').click();
+    assert.deepEqual(await other.locator('b').boundingBox(),titleBox);
+    await other.hover();
+    await more.click();
+    await p.hover('#noteOpen');
+    assert.equal(await more.evaluate(el=>getComputedStyle(el).opacity),'1');
+    assert.equal(await p.inputValue('#title'),'Changed in main');
+    await p.keyboard.press('Escape');
+    assert(await p.isHidden('#noteMenu'));
+    assert.equal(await p.locator('#list .deleteNote').count(),0);
+    await other.click({button:'right'});
+    assert(await p.isHidden('#noteMenu'));
+    await other.hover();
+    await more.click();
+    await p.click('#noteOpen');
+    assert.equal(await p.evaluate(()=>window.opened.id),'b');
+    await other.hover();
+    await more.click();
+    await p.click('#noteExport');
+    assert.equal(await p.inputValue('#exportScope'),'current');
+    assert.equal(await p.textContent('#exportScope option:checked'),'Second');
+    await p.selectOption('#exportFormat','md');
+    await pickExportFolder();
+    assert(await p.isDisabled('#exportScope'));
+    await p.click('#startExport');
+    await p.waitForFunction(()=>document.querySelector('#exportReport').textContent.includes('Exported'));
+    assert.deepEqual(await p.evaluate(()=>window.exportFiles),['Second.md']);
+    await p.click('#cancelExport');
+    assert.equal(await p.inputValue('#title'),'Changed in main');
+    await other.hover();
+    await more.click();
+    await p.click('#noteTrash');
     assert.match(await p.innerText('#label'), /Second/);
     await p.click('#cancel');
     assert.equal(await p.locator('#list .removing').count(),0);
     await p.fill('#search', 'Second');
     await p.hover('#list b');
-    await p.click('#list .result .deleteNote');
+    await p.click('#list .result .noteMore');
+    await p.click('#noteTrash');
     assert.match(await p.innerText('#label'), /Second/);
     await p.click('#ok');
     assert.equal(await p.inputValue('#title'), 'Changed in main');
@@ -2330,7 +2449,8 @@ const { chromium } = require('playwright'),
     await p.fill('#search', '');
     assert.equal(await p.innerText('#list b'), 'Changed in main');
     await p.hover('#list .active');
-    await p.click('#list .active .deleteNote');
+    await p.click('#list .active .noteMore');
+    await p.click('#noteTrash');
     assert.equal(await modalAnimation(), 'none');
     await p.click('#ok');
     assert(await p.evaluate(() => window.ipc.notes.a.deleted));

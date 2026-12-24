@@ -5,17 +5,22 @@ const defaults = {
   showPreview: true,
   showDate: true,
   showStats: true,
+  codeSize: '14',
   codeNumbers: false,
   wrapCode: true,
   toolbarMode: 'auto',
   floatingToolbar: true,
   defaultImportTags: 'Evernote',
   editorFont: 'system-ui',
-  editorSize: '17',
+  editorSize: '16',
   editorSpacing: '1.75',
 };
 
 export function preferences(send, render, sync, restoreSidebar) {
+  for (let px = 10; px <= 32; px++) {
+    const selected = String(px) === defaults.codeSize;
+    $('codeSize').add(new Option(px + ' px', String(px), selected, selected));
+  }
   let sidebar, mermaidLayout, recentColors = {};
   const panel = $('preferences'),
     status = $('prefStatus');
@@ -69,6 +74,7 @@ export function preferences(send, render, sync, restoreSidebar) {
     document.body.classList.toggle('hideDate', !$('showDate').checked);
     const css = $('edit').style;
     css.setProperty('--editor-font', $('editorFont').value);
+    document.documentElement.style.setProperty('--code-size', $('codeSize').value + 'px');
     previewSize();
     css.setProperty('--editor-spacing', $('editorSpacing').value);
     render();

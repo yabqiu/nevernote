@@ -134,19 +134,79 @@ const tagEditor = createTags(existingTags, save);
 function openNote(key) {
   send('openNote', { id: key, title: notes[key].title || 'Untitled' });
 }
-const deleteSelected = document.createElement('button');
-deleteSelected.className = 'deleteNote';
-deleteSelected.title = 'Delete note';
-deleteSelected.setAttribute('aria-label', 'Delete note');
-deleteSelected.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></svg>';
+const noteMenu = $('noteMenu');
+let menuRow;
+function closeNoteMenu() {
+  menuRow?.querySelector('.noteMore').setAttribute('aria-expanded','false');
+  menuRow?.classList.remove('menuTarget');
+  menuRow = null;
+  noteMenu.hidden = true;
+}
+$('list').addEventListener('click', event => {
+  const button = event.target.closest('.noteMore');
+  if (!button) return;
+  const row = button.parentElement;
+  if (row === menuRow) return closeNoteMenu();
+  const rect = button.getBoundingClientRect();
+  showNoteMenu(row, rect.left, rect.bottom + 4, rect.top);
+});
+function showNoteMenu(row, x, y, anchorTop) {
+  closeNoteMenu();
+  menuRow = row;
+  row.querySelector('.noteMore').setAttribute('aria-expanded','true');
+  row.classList.add('menuTarget');
+  noteMenu.hidden = false;
+  if (y + noteMenu.offsetHeight > innerHeight - 6)
+    y = anchorTop - noteMenu.offsetHeight - 4;
+  noteMenu.style.left = Math.max(6,Math.min(x,innerWidth-noteMenu.offsetWidth-6))+'px';
+  noteMenu.style.top = Math.max(6,Math.min(y,innerHeight-noteMenu.offsetHeight-6))+'px';
+  noteMenu.querySelector('button').focus({preventScroll:true});
+}
+noteMenu.onclick = event => {
+  const action = event.target.closest('button')?.id;
+  if (!action || !menuRow) return;
+  const key = menuRow.dataset.key;
+  closeNoteMenu();
+  if (!notes[key] || notes[key].deleted) return;
+  if (action === 'noteOpen') openNote(key);
+  if (action === 'noteExport') window.openMarkdownExport(key);
+  if (action === 'noteTrash') confirmDelete(key);
+};
+noteMenu.onkeydown = event => {
+  const items = Array.from(noteMenu.querySelectorAll('button'));
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    menuRow?.querySelector('.noteMore')?.focus({preventScroll:true});
+    closeNoteMenu();
+  } else if (['ArrowDown','ArrowUp'].includes(event.key)) {
+    event.preventDefault();
+    const step = event.key === 'ArrowDown' ? 1 : -1;
+    items[(items.indexOf(document.activeElement)+step+items.length)%items.length].focus();
+  }
+};
+for (const type of ['pointerdown','focusin']) {
+  document.addEventListener(type,event=>{
+    if (menuRow && !noteMenu.contains(event.target) &&
+        event.target.closest('.noteMore')?.parentElement !== menuRow) closeNoteMenu();
+  },true);
+}
+$('list').addEventListener('scroll',closeNoteMenu);
+window.addEventListener('resize',closeNoteMenu);
+window.addEventListener('blur',closeNoteMenu);
+const moreButton = document.createElement('button');
+moreButton.className = 'noteMore';
+moreButton.title = 'More actions';
+moreButton.setAttribute('aria-label','More actions');
+moreButton.setAttribute('aria-haspopup','menu');
+moreButton.setAttribute('aria-controls','noteMenu');
+moreButton.setAttribute('aria-expanded','false');
+moreButton.innerHTML = '<svg width="18" height="18" viewBox="0 0 18 18" fill="currentColor" aria-hidden="true"><path d="M4 9h.01M9 9h.01M14 9h.01" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"/></svg>';
 function bindNote(row, title, key) {
+  row.append(moreButton.cloneNode(true));
   // Keep the first click's target mounted for WebKit's native dblclick.
   row.dataset.key = key;
   visibleRows.set(key, row);
   title.ondblclick = () => openNote(key);
-  const remove = deleteSelected.cloneNode(true);
-  remove.onclick = () => confirmDelete(key);
-  row.append(remove);
 }
 function selectRow(key, button) {
   // WebKit can keep the editable selection alive across a sidebar click.
@@ -154,6 +214,7 @@ function selectRow(key, button) {
   getSelection().removeAllRanges();
   range = null;
   if (key !== id) select(key, false);
+  noteFind.locate(parseSearch($('search').value.trim().toLowerCase())?.bodyPattern);
   const row = visibleRows.get(key);
   for (const active of $('list').querySelectorAll(':scope > .active, :scope > .selected')) {
     if (active !== row) active.classList.remove('active', 'selected');
@@ -172,7 +233,6 @@ function animateRemoval(list, row, index) {
   row.inert = true;
   row.setAttribute('aria-hidden', 'true');
   row.classList.add('removing');
-  row.querySelector('.deleteNote')?.remove();
   outgoingRow = { row, index, height, query: list.dataset.query, sort: list.dataset.sort };
 }
 function finishRemoval(list) {
@@ -263,6 +323,7 @@ function render(matches) {
   const keys = Object.keys(notes).filter(k => !notes[k].deleted &&
     (!q || (search && (!matches || matches.has(k)) && matchesTags(notes[k],search.tags))));
   keys.sort((a,b) => compareNotes(notes[a],notes[b],sort));
+  closeNoteMenu();
   visibleRows.clear();
   const list = $('list');
   const scroll = list.dataset.query === q && list.dataset.sort === sort ? list.scrollTop : 0;
@@ -377,6 +438,7 @@ function showOverview(refreshList = true) {
 }
 let noteFade;
 function select(k, refresh = true) {
+  noteFind.clearResult();
   const switching = id && id !== k && !$('notePane').hidden;
   $('overview').hidden = true;
   $('notePane').hidden = false;
@@ -681,10 +743,23 @@ function focusSearch() {
   $('search').select();
 }
 const noteFind = setupFind(edit);
+$('search').addEventListener('input', noteFind.clearResult);
+$('clearSearch').addEventListener('click', noteFind.clearResult);
+let zoomPercent = 100;
 sidebar.restore();
 document.addEventListener('keydown', (e) => {
   if (!(e.metaKey || e.ctrlKey) || e.altKey || e.isComposing ||
       document.querySelector('dialog[open]')) return;
+  if (id && !$('notePane').hidden && ['+', '=', '-', '0'].includes(e.key)) {
+    e.preventDefault();
+    const previous = zoomPercent;
+    zoomPercent = e.key === '0' ? 100 : Math.min(200,Math.max(50,previous+(e.key === '-' ? -10 : 10)));
+    const center = edit.scrollTop + edit.clientHeight / 2;
+    edit.style.zoom = String(zoomPercent / 100);
+    edit.scrollTop = center - edit.clientHeight / 2;
+    toast('Zoom ' + zoomPercent + '%');
+    return;
+  }
   if (e.shiftKey) {
     if (!standalone && e.key.toLowerCase() === 'f') {
       e.preventDefault();
@@ -917,9 +992,9 @@ function toggleInlineCode() {
   } else status.textContent = 'Select text within one line for inline code.';
 }
 const fontSize = $('size');
-for (const px of presets) fontSize.add(new Option(px + ' px', String(px), px === 17, px === 17));
+for (const px of presets) fontSize.add(new Option(px + ' px', String(px), px === 16, px === 16));
 for (let px = 10; px <= 32; px++)
-  $('editorSize').add(new Option(px + ' px', String(px), px === 17, px === 17));
+  $('editorSize').add(new Option(px + ' px', String(px), px === 16, px === 16));
 function hasDecoration(element, line) {
   // Text decoration can come from an ancestor even when a child reports none.
   for (let el = element; el && el !== edit; el = el.parentElement) {

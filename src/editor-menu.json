@@ -18,7 +18,7 @@
   ],
   "Insert": [
     ["webLink","Link…","K"], ["table","Table…"], ["image","Image…"],
-    ["checkboxTool","Checkbox"], ["code","Code Block…"], ["flow","Mermaid Diagram…"], null,
+    ["checkboxTool","Checkbox"], ["code","Code Block…"], ["flow","Mermaid Diagram…"], ["drawing","Drawing…"], null,
     ["noteLink","Link to Note…"], ["divider","Horizontal Rule"]
   ],
   "View": [

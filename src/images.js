@@ -106,7 +106,9 @@ export function imageResize(edit, save, openMedia, dialog) {
     layout.style.top =
       (top - layout.offsetHeight - 6 >= view.top
         ? top - layout.offsetHeight - 6
-        : Math.min(top + 6, view.bottom - layout.offsetHeight)) + 'px';
+        : image.dataset.drawing && bottom + layout.offsetHeight + 6 <= view.bottom
+          ? bottom + 6
+          : Math.min(top + 6, view.bottom - layout.offsetHeight)) + 'px';
     const rightDiagram = item.matches('[data-flow]') && item.dataset.wrap === 'right';
     frame.classList.toggle('rightDiagram',rightDiagram);
     opposite.style.left = rightDiagram ? '100%' : '0%';
@@ -129,6 +131,7 @@ export function imageResize(edit, save, openMedia, dialog) {
   }
   document.addEventListener('pointerdown', (e) => {
     if (frame.contains(e.target)) return;
+    if (image?.dataset.drawing && e.target.closest('#drawing,#moreTools,#winInsert')) return;
     hide();
     if (e.button !== 0 || e.target.tagName !== 'IMG' || !edit.contains(e.target)) return;
     image = e.target;
@@ -201,6 +204,7 @@ export function imageResize(edit, save, openMedia, dialog) {
   };
   document.addEventListener('keydown', (e) => {
     if (!image || drag) return;
+    if (e.target.closest('#drawing,#moreTools') && ['Enter',' '].includes(e.key)) return;
     if ((e.key === 'Delete' || e.key === 'Backspace') && !e.isComposing &&
         !e.defaultPrevented && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey &&
         !frame.hidden && edit.contains(item) && !document.querySelector('dialog[open]') &&
@@ -234,7 +238,7 @@ export function imageResize(edit, save, openMedia, dialog) {
       save();
     } else if (e.key !== 'Tab') hide();
   }, true);
-  return hide;
+  return { clearImage:hide, selectedDrawing:() => !frame.hidden && image?.dataset.drawing && edit.contains(image) ? image : null };
 }
 
 // WebKit can stretch the insertion caret across the entire inline image line.

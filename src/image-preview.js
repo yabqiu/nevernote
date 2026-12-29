@@ -70,6 +70,9 @@ export function setupImagePreview() {
     diagram = !!source.closest('[data-flow]');
     fitting = true;
     dialog.setAttribute('aria-label', diagram ? 'Diagram preview' : 'Image preview');
+    image.classList.toggle('drawing', !!source.dataset.drawing);
+    if (source.dataset.drawingPaper) image.dataset.drawingPaper = source.dataset.drawingPaper;
+    else delete image.dataset.drawingPaper;
     image.alt = source.alt;
     image.src = source.currentSrc || source.src;
     dialog.showModal();

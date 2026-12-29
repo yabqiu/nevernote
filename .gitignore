@@ -27,3 +27,5 @@ samconfig.toml
 
 *.nnkeys
 *.nnbak
+/src/drawing-assets.js
+/src/pdf-assets.js

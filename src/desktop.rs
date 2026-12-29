@@ -41,6 +41,7 @@ enum Message {
     ImportMarkdown,
     ExportMarkdown,
     PdfReady(WindowId, PathBuf, Result<bool, String>),
+    AttachmentDrop(WindowId, Vec<PathBuf>, (i32, i32)),
     MarkdownDrop(WindowId, Vec<PathBuf>),
     MarkdownHover(WindowId, bool),
 }
@@ -139,7 +140,22 @@ impl View {
                             })
                         })
                 };
+                let attachments = |paths: &[PathBuf]| {
+                    !paths.is_empty() && paths.iter().all(|path| {
+                        path.extension().and_then(|s| s.to_str()).is_some_and(|s|
+                            matches!(s.to_ascii_lowercase().as_str(), "pdf" | "txt" | "png" | "jpg" | "jpeg" | "gif" | "webp"))
+                    })
+                };
                 match event {
+                    DragDropEvent::Enter { paths, .. } if attachments(&paths) => {
+                        dragging.set(true);
+                        true
+                    }
+                    DragDropEvent::Drop { paths, position } if attachments(&paths) => {
+                        dragging.set(false);
+                        let _ = drag_proxy.send_event(Message::AttachmentDrop(id, paths, position));
+                        true
+                    }
                     DragDropEvent::Enter { paths, .. } => {
                         dragging.set(valid(&paths));
                         if dragging.get() {
@@ -279,6 +295,7 @@ pub fn run(default_path: PathBuf) {
     let mut palette = Palette::from_settings(&settings);
     let main = View::create(palette, &memory, &events, proxy.clone(), None, &title).unwrap();
     let mut views = HashMap::from([(main.window.id(), main)]);
+    let mut attachment_files = HashMap::new();
     let mut import_files = HashMap::new();
     let mut store = super::storage::Store::default();
     events.run(move |event, target, flow| {
@@ -518,6 +535,16 @@ pub fn run(default_path: PathBuf) {
                 }
                 return;
             }
+            Event::UserEvent(Message::AttachmentDrop(id, paths, (x, y))) => {
+                if let Some(view) = views.get(&id) {
+                    attachment_files.insert(id, paths);
+                    let physical = cfg!(windows);
+                    let _ = view.web.evaluate_script(&format!(
+                        "window.attachmentDrop?.({x},{y},{physical})"
+                    ));
+                }
+                return;
+            }
             Event::UserEvent(Message::MarkdownDrop(id, file)) => {
                 if let Some(view) = views.get(&id) {
                     let data = {
@@ -554,6 +581,7 @@ pub fn run(default_path: PathBuf) {
                     main.window.set_visible(false);
                     return;
                 }
+                attachment_files.remove(&window_id);
                 import_files.remove(&window_id);
                 views.remove(&window_id);
                 refresh_window_list(&views);
@@ -992,6 +1020,28 @@ pub fn run(default_path: PathBuf) {
                         _ => return,
                     };
                     let _ = proxy.send_event(Message::Database(action));
+                    return;
+                }
+                if op == "readAttachments" {
+                    use base64::{Engine, engine::general_purpose::STANDARD};
+                    use std::io::Read;
+                    let Some(paths) = attachment_files.remove(&id) else { return };
+                    let Some(view) = views.get(&id) else { return };
+                    let mut remaining = 32 * 1024 * 1024;
+                    let files: Option<Vec<_>> = paths.iter().map(|path| {
+                        if !path.is_file() { return None; }
+                        let mut bytes = Vec::new();
+                        std::fs::File::open(path).ok()?.take(remaining + 1)
+                            .read_to_end(&mut bytes).ok()?;
+                        remaining = remaining.checked_sub(bytes.len() as u64)?;
+                        let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+                        let data = match ext.as_str() {
+                            "pdf" | "txt" => format!("data:application/octet-stream;base64,{}", STANDARD.encode(bytes)),
+                            _ => super::import_images::image_data(&bytes)?,
+                        };
+                        Some(json!({"name":path.file_name()?.to_string_lossy(), "data":data}))
+                    }).collect();
+                    let _ = view.web.evaluate_script(&format!("window.insertAttachments?.({})", json!(files)));
                     return;
                 }
                 if op == "saveAttachment" {

@@ -92,7 +92,7 @@ pub fn download(url: &str) -> Result<String, &'static str> {
     image_data(&bytes).ok_or("Use a direct link to a PNG, JPEG, GIF or WebP image.")
 }
 
-fn image_data(b: &[u8]) -> Option<String> {
+pub(crate) fn image_data(b: &[u8]) -> Option<String> {
     let ty = if b.starts_with(b"\x89PNG\r\n\x1a\n") {
         "png"
     } else if b.starts_with(&[255, 216, 255]) {

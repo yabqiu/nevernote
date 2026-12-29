@@ -1,7 +1,7 @@
 {
   "private": true,
   "scripts": {
-    "build": "esbuild src/app.js --loader:.svg=dataurl --bundle --minify --outfile=src/bundle.js"
+    "build": "node build-drawing.mjs && node build-pdf.mjs && esbuild src/app.js --loader:.svg=dataurl --bundle --minify --outfile=src/bundle.js"
   },
   "devDependencies": {
     "dompurify": "^3.3.0",
@@ -11,8 +11,12 @@
     "prettier": "3.9.8"
   },
   "dependencies": {
+    "@excalidraw/excalidraw": "^0.18.1",
     "marked": "^18.4.2",
     "mermaid": "^11.17.2",
+    "pdfjs-dist": "^5.7.284",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
     "sql-formatter": "^15.10.1",
     "turndown": "7.2.5",
     "xml-formatter": "^3.7.1",

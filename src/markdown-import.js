@@ -288,7 +288,7 @@ export function importMarkdown(dialog, sanitize, dateFormat, defaultTags, commit
         if (url?.startsWith('data:application/octet-stream;base64,')) {
           link.dataset.attachment = url;
           link.dataset.filename = path.split('/').pop();
-          link.title = 'Save ' + link.dataset.filename + '…';
+          link.title = /\.(pdf|txt)$/i.test(link.dataset.filename) ? 'Preview ' + link.dataset.filename : 'Save ' + link.dataset.filename + '…';
           link.contentEditable = 'false';
           link.href = '#';
         }

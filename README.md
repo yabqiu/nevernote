@@ -1,6 +1,6 @@
 # Nevernote
 
-A local-first notebook for macOS and Windows built with Rust, Tao, Wry and SQLite. It includes a rich text editor, full-text and tag search, Markdown import, embedded attachments, offline Mermaid diagrams and optional sync.
+A local-first notebook for macOS and Windows built with Rust, Tao, Wry and SQLite. It includes a rich text editor, full-text and tag search, Markdown import, embedded attachments, offline Excalidraw drawings and Mermaid diagrams and optional sync.
 
 Open **Help → Documentation** for the offline user guide.
 

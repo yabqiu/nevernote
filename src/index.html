@@ -3,7 +3,7 @@
   <meta charset="utf-8" />
   <meta
     http-equiv="Content-Security-Policy"
-    content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:"
+    content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data: blob:; frame-src about:; font-src data: blob:; worker-src blob:; connect-src data: blob:"
   />
   <title>Nevernote</title>
   <style>
@@ -1663,6 +1663,14 @@
       dialog[open]:not(.unlock)::backdrop {animation:confirmBackdropIn 150ms ease-out}
     }
     @keyframes dialogIn {from {opacity:0} to {opacity:1}}
+    #filePreview {width:min(1000px,94vw);height:90vh;padding:0;overflow:hidden}
+    #filePreview[open] {display:flex;flex-direction:column}
+    #filePreview header {display:flex;gap:10px;align-items:center;padding:10px 14px;margin:0;background:var(--ui-rail)}
+    #fileName {flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    #fileBody {flex:1;overflow:auto;padding:16px;white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.55 monospace}
+    #fileBody canvas {width:100%;height:auto;display:block}
+    #fileStatus {margin:0 8px}
+    #edit a[data-attachment]:is([data-filename$=".pdf" i],[data-filename$=".txt" i])::before {content:'📎 '}
     #imagePreview {
       width:min(94vw,1600px);height:92vh;max-width:96vw;max-height:94vh;
       padding:0;overflow:hidden;
@@ -1682,6 +1690,14 @@
     }
     #previewViewport.pannable {cursor:grab}
     #previewViewport.pannable:active {cursor:grabbing}
+    /* Older previews have an opaque white background. */
+    :is(#edit img[data-drawing],#previewImage.drawing):not([data-drawing-paper]) {mix-blend-mode:multiply}
+    :root[data-theme="dark"] :is(#edit img[data-drawing],#previewImage.drawing):not([data-drawing-paper="custom"]) {
+      filter:invert(93%) hue-rotate(180deg);
+    }
+    :root[data-theme="dark"] :is(#edit img[data-drawing],#previewImage.drawing):not([data-drawing-paper]) {
+      mix-blend-mode:screen;
+    }
     #previewImage {max-width:none;flex:none;margin:auto;object-fit:contain}
     [data-theme="frost"] {
       --ui-accent: #0066d6;
@@ -1910,6 +1926,19 @@
       #diagramStatus {grid-column:1/-1}
       #modal:has(#diagramEditor) > header {grid-column:1/-1}
     }
+    #modal[open][data-kind="drawing"] {
+      display:grid; grid-template-columns:auto 1fr auto; grid-template-rows:auto 1fr;
+      width:96vw; height:94vh; max-height:94vh; gap:12px; padding:14px;
+    }
+    #modal[data-kind="drawing"] h2 {margin:0;align-self:center;font-size:19px}
+    #modal[data-kind="drawing"] #fields {display:contents}
+    #modal .drawingOptions {display:flex;align-items:center;justify-content:flex-end;gap:8px;font-size:13px}
+    #modal .drawingOptions :is(label,select,input) {margin:0;width:auto;font-weight:400}
+    #modal .drawingOptions #drawingColor {width:32px;height:26px;padding:2px}
+    #modal .drawingOptions #drawingColor[hidden] {display:none}
+    #modal[data-kind="drawing"] [role=status] {align-self:center;font-size:13px}
+    #modal[data-kind="drawing"] header {gap:8px;margin:0}
+    #boardFrame {grid-area:2/1/3/-1;width:100%;height:100%;border:1px solid var(--ui-line,#dce2ef);border-radius:10px;box-sizing:border-box}
     #ok:disabled {
       opacity: 0.5;
       cursor: default;
@@ -2243,6 +2272,11 @@
           <button id="code" title="Code block" aria-label="Code block">
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="m6.5 7-5 5 5 5M17.5 7l5 5-5 5M14 4l-4 16" />
+            </svg>
+          </button>
+          <button id="drawing" title="Drawing (Excalidraw)" aria-label="Drawing">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4 16 16 4a2.8 2.8 0 0 1 4 4L8 20l-5 1zM14 6l4 4M13 20q2-4 4-1t4-1"/>
             </svg>
           </button>
           <button id="flow" title="Mermaid diagram" aria-label="Mermaid diagram">
@@ -2772,6 +2806,14 @@
     <p id="exportReport" role="status"></p>
     <header><button id="cancelExport">Cancel</button><button id="startExport" class="primary" disabled>Export</button></header>
   </dialog>
+  <dialog id="filePreview" aria-labelledby="fileName">
+    <header>
+      <strong id="fileName"></strong>
+      <span id="filePages"><button id="filePrev" aria-label="Previous page">‹</button><span id="fileStatus"></span><button id="fileNext" aria-label="Next page">›</button></span>
+      <button id="fileSave">Save as…</button><button id="fileClose" aria-label="Close preview">×</button>
+    </header>
+    <div id="fileBody" tabindex="0"></div>
+  </dialog>
   <dialog id="imagePreview" aria-label="Image preview">
     <header>
       <button id="previewOut" aria-label="Zoom out" title="Zoom out (−)">−</button>
@@ -2827,6 +2869,8 @@
         <p>Choose <b>More text styles</b> for alignment, indentation, superscript, subscript, quotes, horizontal rules and emoji. In narrow windows, look under <b>•••</b>.</p>
         <p>To copy text formatting, place the cursor in styled text, choose <b>Format painter</b> and drag across the destination text. Press Esc to cancel.</p>
         <p>Text and background colors each have a palette with seven recent colors. Choose <b>Default text color</b> or <b>Clear background</b> to reset just that color.</p>
+        <p>Drop PNG, JPEG, GIF or WebP images directly into the editor to insert them like pasted images. Drop PDF or TXT files into a note (up to 32 MB per drop). Click the filename to preview it offline or choose <b>Save as…</b> to save a copy.</p>
+        <p>Choose <b>Insert → Drawing…</b> or type <b>/drawing</b> to sketch offline in Excalidraw. Click Insert to save the drawing in your note. Double-click it or select it and click Drawing to edit, then choose Update. Background defaults to Follow app. Choose Custom for a fixed color.</p>
         <p>Choose <b>Insert → Mermaid Diagram…</b>, pick a template and edit its source beside the offline preview. Diagrams follow the app theme. Choose Classic or Hand-drawn. For flowcharts, use Direction to change the layout, enable Auto colors or click a preview node to customize its fill, border and text. Double-click the diagram to edit it again.</p>
         <p>Double-click an image to preview it. Use the mouse wheel or + and − to zoom, drag to pan, and press Esc to close. Paste an image or choose <b>Insert → Image…</b>. Click an image or diagram to resize it, change text wrapping or toggle its border.</p>
       </section>

@@ -1,3 +1,5 @@
+import { setupAttachments } from './attachments.js';
+import { drawingDialog } from './drawing.js';
 import { toast } from './feedback.js';
 import { noteStats } from './note-stats.js';
 import { setupNoteTitle } from "./note-title.js";
@@ -371,7 +373,7 @@ window.createNote = () => {
 };
 $('newNote').onclick = window.createNote;
 imageCaret(edit);
-const clearImage = imageResize(edit, save, target =>
+const { clearImage, selectedDrawing } = imageResize(edit, save, target =>
   target.matches('[data-flow]') ? flowDialog(target) : previewImage(target), dialog);
 const dateFormat = new Intl.DateTimeFormat('en-US', {
   month: 'short',
@@ -577,6 +579,7 @@ edit.addEventListener('dblclick', (e) => {
   e.preventDefault();
   if (chart) return flowDialog(chart);
   clearImage();
+  if (e.target.dataset.drawing) return draw(e.target);
   previewImage(e.target);
 });
 function revealCurrentNote() {
@@ -597,7 +600,7 @@ edit.onclick = (e) => {
   if (!link) return;
   e.preventDefault();
   if (link.dataset.attachment) {
-    send('saveAttachment', { name: link.dataset.filename, data: link.dataset.attachment });
+    previewFile(link.dataset.filename, link.dataset.attachment);
     return;
   }
   const key = link.dataset.note;
@@ -793,7 +796,11 @@ searchTags(existingTags, render);
 for (const el of [edit, $('title')]) el.oninput = save;
 const updateCodeBlock = codeBlocks(edit, save, replaceCode);
 tableTools(edit, dialog);
-edit.ondrop = (e) => e.preventDefault();
+const previewFile = setupAttachments(edit, () => id, send, (target, html, endsWithImage) => {
+  range = target;
+  if (endsWithImage) return insert(html);
+  cmd('insertHTML', html);
+});
 edit.onpaste = (e) => {
   if (!e.clipboardData) return;
   const image = Array.from(e.clipboardData.files).find((file) =>
@@ -1265,6 +1272,29 @@ $('code').onclick = () => {
   );
   const resolveLanguage = setupCodeEditor(existing);
 };
+function draw(image) {
+  clearImage();
+  const insertion = range?.cloneRange();
+  const note = id;
+  drawingDialog(image, dialog, img => {
+    if (note !== id) return;
+    if (!image) {
+      range = insertion;
+      if (!range || !edit.contains(range.commonAncestorContainer)) {
+        range = document.createRange();
+        range.selectNodeContents(edit);
+        range.collapse(false);
+      }
+      insert(img.outerHTML);
+      if (!edit.hasChildNodes()) {
+        edit.replaceChildren(img, document.createElement('p'));
+        save();
+      }
+    }
+    else if (edit.contains(image)) save();
+  });
+}
+$('drawing').onclick = () => draw(selectedDrawing());
 function flowDialog(chart) {
   clearImage();
   diagramDialog(chart, dialog, (box) => {
@@ -1462,6 +1492,7 @@ const blocks = [
   ['▧', 'Image', () => $('image').click(), 'picture photo'],
   ['‹›', 'Inline code', toggleInlineCode],
   ['<>', 'Code block', () => $('code').click()],
+  ['✎', 'Drawing', () => draw(), 'excalidraw sketch'],
   ['↓', 'Mermaid diagram', () => $('flow').click(), 'flowchart'],
   ['“', 'Quote', () => textBlock('Quote', (t) => '<blockquote>' + t + '</blockquote>')],
   ['—', 'Divider', () => insert('<hr>')],
@@ -1689,7 +1720,7 @@ function editorCommand(key) {
     $(key === 'color' ? 'textInk' : 'backInk').click();
     return;
   }
-  if (['webLink','checkboxTool','code','flow'].includes(key)) $(key).click();
+  if (['webLink','checkboxTool','code','flow','drawing'].includes(key)) $(key).click();
 }
 const refreshMenu = setupEditorMenus(send, menuState, key => {
   editorCommand(key);

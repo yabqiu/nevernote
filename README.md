@@ -1,17 +1,17 @@
 # Nevernote
 
-A local-first notebook for macOS and Windows built with Rust, Tao, Wry and SQLite. It includes a rich text editor, full-text and tag search, Markdown import, embedded attachments, offline Excalidraw drawings and Mermaid diagrams and optional sync.
+A local-first notebook for macOS and Windows built with Rust, Tao, Wry and SQLite. It includes a rich text editor, full-text and tag search, Markdown import, offline drawing with Excalidraw, Mermaid diagrams, PDF and TXT attachment previews, and optional sync.
 
 Open **Help → Documentation** for the offline user guide.
 
-![Nevernote in the Frost theme showing a photo import workflow with an automatically colored hand-drawn Mermaid diagram, highlighted Python code, a checklist and tags](assets/Nevernote-intro.png)
+![Nevernote in the Frost theme showing a Kyoto photo walk with a hand-drawn Excalidraw route, PDF and TXT attachments, a Mermaid photo import flowchart and syntax-highlighted Python code](assets/Nevernote-intro.png)
 
 ## Editor menus
 
 On macOS, use the system menu bar. On Windows, use the menus at the top of the window. Focus the note body to enable **Format** and **Insert**.
 
 - **Format** applies text styles, headings, font sizes, colors and lists. Clear Formatting removes inline styles from the selection.
-- **Insert** adds links, tables, images, checkboxes, code blocks, Mermaid diagrams and horizontal rules.
+- **Insert** adds links, tables, images, checkboxes, code blocks, Excalidraw drawings, Mermaid diagrams and horizontal rules.
 - **View** opens the overview and searches, toggles the sidebar or formatting bar, and switches full screen on or off. The formatting bar setting applies to the current window while it is open.
 
 ## Editor shortcuts

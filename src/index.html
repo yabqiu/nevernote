@@ -62,6 +62,7 @@
       --pane-radius: 14px;
       background-color: var(--ui-rail, #f5f7fc);
     }
+    #sidebar, #notePane {padding-bottom: 8px;}
     #notePane {
       border-radius: var(--pane-radius) var(--pane-radius) 0 0;
     }
@@ -178,7 +179,8 @@
       font: 600 11px system-ui;
       letter-spacing: 1.6px;
     }
-    #railTools {display:flex; justify-content:space-between; align-items:center; border-top:1px solid var(--ui-line,#dce2ef); padding-top:8px; gap:4px}
+    #railTools, #tagRow {min-height:34px; padding-top:6px; flex-shrink:0;}
+    #railTools {display:flex; justify-content:space-between; align-items:center; border-top:1px solid var(--ui-line,#dce2ef); gap:4px}
     #railTools button {display:flex; align-items:center; gap:6px; font-size:12px; border:0; padding:6px; color:var(--ui-muted,#616e89); background:transparent; white-space:nowrap}
     #railTools button:hover {background:var(--ui-hover,#e9edff)}
     #syncState {overflow:hidden}
@@ -954,7 +956,6 @@
       align-items: center;
       gap: 8px;
       border-top: 1px solid var(--ui-line, #e1e6f1);
-      padding-top: 6px;
     }
     #pickTag {
       display: flex;

@@ -1,3 +1,4 @@
+import { confirmation, toast } from './feedback.js';
 const $ = (id) => document.getElementById(id);
 export function securityUI(send) {
   const dialog = $('vaultDialog'),
@@ -259,15 +260,20 @@ export function securityUI(send) {
       copies ? copies + ' conflict ' + (copies === 1 ? 'copy' : 'copies') + ' saved' : '',
     ].filter(Boolean).join(' · ');
     logSync(error ? 'Sync failed · ' + error : 'Completed · ' + summary, !!error);
-    $('s3Result').textContent = summary;
+    if (error) $('s3Result').textContent = summary;
+    else confirmation($('s3Result'), summary, 6000);
     $('syncLabel').textContent = error ? 'Sync failed · ' + error : 'Synced · ' + summary;
     for (const id of ['syncToast', 's3Result']) $(id).toggleAttribute('data-error', !!error);
-    $('syncToast').hidden = false;
+    $('syncToast').hidden = !!error;
+    if (error) {
+      toast($('syncLabel').textContent, true);
+      return;
+    }
     hideTimer = setTimeout(
       () => {
         $('syncToast').hidden = true;
       },
-      error || copies ? 9000 : deletions ? 5000 : 2800,
+      copies ? 9000 : deletions ? 5000 : 2800,
     );
   }
   $('preferences').addEventListener('close', () => {
@@ -423,14 +429,17 @@ export function securityUI(send) {
               : 'Test object not removed (' + (data.cleanupError || 'unknown error') + '). ' + data.object,
           );
         }
-        result.textContent = messages.join(' ');
+        const passed = data.listed && data.written && data.read && data.cleaned;
+        result.toggleAttribute('data-error', !passed);
+        if (passed) confirmation(result, messages.join(' '), 6000);
+        else result.textContent = messages.join(' ');
         result.scrollIntoView({ block: 'nearest' });
         return;
       }
       const saved = op === 's3SaveKeys';
       authMode.value = saved ? 'vault' : 'keys';
       showAuth();
-      result.textContent = saved ? 'Keys saved in an encrypted local file.' : 'Saved keys removed.';
+      confirmation(result, saved ? 'Keys saved in an encrypted local file.' : 'Saved keys removed.');
       return;
     }
     if (status) {

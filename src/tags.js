@@ -13,7 +13,7 @@ export function unique(values) {
   });
 }
 
-export function createTags(existing, save) {
+export function createTags(existing, save, search) {
   const input = document.getElementById('tags'),
     chips = document.getElementById('chips'),
     list = document.getElementById('suggestions');
@@ -21,12 +21,20 @@ export function createTags(existing, save) {
   let items = [];
   function draw() {
     chips.replaceChildren();
+    input.parentElement.hidden = !items.length && document.activeElement !== input;
     items.forEach((tag, i) => {
-      const chip = document.createElement('button');
-      chip.textContent = tag + '  ×';
-      chip.setAttribute('aria-label', 'Remove tag ' + tag);
+      const chip = document.createElement('span');
+      const label = document.createElement('button');
+      label.textContent = tag;
+      label.title = 'Search for ' + tagQuery(tag);
+      label.onclick = () => search(tag);
+      const clear = document.createElement('button');
+      clear.textContent = '×';
+      clear.className = 'removeTag';
+      clear.setAttribute('aria-label', 'Remove tag ' + tag);
+      clear.onclick = () => remove(i);
       chip.onmousedown = (e) => e.preventDefault();
-      chip.onclick = () => remove(i);
+      chip.append(label, clear);
       chips.append(chip);
     });
   }
@@ -34,6 +42,7 @@ export function createTags(existing, save) {
     items.splice(i, 1);
     draw();
     save();
+    input.parentElement.hidden = false;
     input.focus();
     suggest();
   }
@@ -60,6 +69,7 @@ export function createTags(existing, save) {
       close();
       return;
     }
+    input.parentElement.hidden = false;
     input.focus();
     suggest();
   };
@@ -67,7 +77,10 @@ export function createTags(existing, save) {
     if (list.hidden) suggest();
   };
   input.onfocus = suggest;
-  input.onblur = () => commit(input.value);
+  input.onblur = () => {
+    commit(input.value);
+    input.parentElement.hidden = !items.length;
+  };
   input.oninput = (e) => {
     if (!e.isComposing) suggest();
   };
@@ -76,6 +89,7 @@ export function createTags(existing, save) {
     if (e.key === 'Escape') {
       input.value = '';
       close();
+      input.blur();
       return;
     }
     if (e.key === 'Backspace' && !input.value && items.length) {

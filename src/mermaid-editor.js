@@ -1,3 +1,4 @@
+import { setupMaximize } from './maximize.js';
 import { diagramStyles, newDiagramSource, themedSource } from './diagram-style.js';
 import mermaid from 'mermaid';
 import { paintMermaid } from './mermaid-highlight.js';
@@ -76,6 +77,7 @@ function setupSplit(prefs) {
     resize(e.key === 'Home' ? 0 : e.key === 'End' ? 100 : current + (e.key === back ? -2 : 2));
     remember();
   };
+  setupMaximize(document.getElementById('templatePicker'), 'expandDiagram', 'Mermaid diagram', arrange);
   const observer = new ResizeObserver(arrange);
   observer.observe(editor);
   arrange();
@@ -250,9 +252,8 @@ function imageUrl(svg) {
 
 async function renderDiagram(source) {
   const {svg} = await mermaid.render('nnDiagram' + ++serial, themedSource(source));
-  if (document.documentElement.dataset.theme !== 'dark') return svg;
   const root = new DOMParser().parseFromString(svg,'image/svg+xml').documentElement;
-  root.style.backgroundColor = getComputedStyle(document.documentElement).getPropertyValue('--ui-paper').trim();
+  root.style.backgroundColor = 'transparent';
   return new XMLSerializer().serializeToString(root);
 }
 
@@ -289,7 +290,19 @@ function watchTheme(callback) {
 }
 watchTheme(refreshDiagrams);
 
-export function diagramDialog(chart, dialog, apply, prefs) {
+function saveSVG(send, url) {
+  send('saveAttachment', {
+    name: 'Diagram.svg',
+    data: url.replace('data:image/svg+xml;base64,', 'data:application/octet-stream;base64,'),
+  });
+}
+
+export async function exportDiagram(chart, send) {
+  const svg = await renderDiagram(sourceOf(chart));
+  saveSVG(send, imageUrl(spaceGanttDates(svg)));
+}
+
+export function diagramDialog(chart, dialog, apply, prefs, send) {
   let revision = 0,
     timer,
     rendered;
@@ -338,6 +351,7 @@ export function diagramDialog(chart, dialog, apply, prefs) {
       <section>
         <div class="diagramBar">Live preview
           <div id="diagramZoom">
+            <button type="button" id="exportSVG" title="Export SVG" disabled>SVG ↓</button>
             <button type="button" id="zoomOut" aria-label="Zoom out">−</button>
             <button type="button" id="zoomFit" title="Fit diagram to preview">Fit</button>
             <button type="button" id="zoomIn" aria-label="Zoom in">+</button>
@@ -360,6 +374,7 @@ export function diagramDialog(chart, dialog, apply, prefs) {
       apply(box);
     },
     chart ? 'Update' : 'Insert',
+    'mermaid',
   );
   const field = document.getElementById('steps'),
     preview = document.getElementById('diagramPreview'),
@@ -373,6 +388,10 @@ export function diagramDialog(chart, dialog, apply, prefs) {
     layer.style.transform = 'translate(' + -field.scrollLeft + 'px,' + -field.scrollTop + 'px)';
   }
   field.onscroll = syncScroll;
+  const download = document.getElementById('exportSVG');
+  download.onclick = () => {
+    if (rendered) saveSVG(send, rendered.image.src);
+  };
   const minus = document.getElementById('zoomOut'), plus = document.getElementById('zoomIn'),
     fit = document.getElementById('zoomFit');
   let zoom = 100;
@@ -435,7 +454,7 @@ export function diagramDialog(chart, dialog, apply, prefs) {
     paintMermaid(layer, source);
     syncScroll();
     clearTimeout(timer);
-    ok.disabled = true;
+    download.disabled = ok.disabled = true;
     rendered = null;
     status.className = '';
     status.textContent = source.trim() ? 'Rendering…' : 'Enter Mermaid source to preview.';
@@ -460,7 +479,7 @@ export function diagramDialog(chart, dialog, apply, prefs) {
         styles.mount(image);
         status.className = 'ready';
         status.textContent = 'Rendered offline';
-        ok.disabled = false;
+        download.disabled = ok.disabled = false;
       } catch (error) {
         if (version !== revision) return;
         preview.replaceChildren();

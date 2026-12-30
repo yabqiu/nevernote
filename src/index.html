@@ -104,7 +104,7 @@
     select {
       cursor: pointer;
     }
-    button:hover {
+    button:enabled:hover {
       background: var(--ui-hover, #e9edff);
       color: var(--ui-strong, #343885);
     }
@@ -188,7 +188,15 @@
     #syncState::before {content:''; width:7px; height:7px; border-radius:50%; background:#9299aa; flex:none}
     #syncState[data-state="ok"]::before {background:#29916d}
     #syncState[data-state="pending"]::before {background:#d39725}
-    #syncState[data-state="busy"]::before {background:var(--ui-accent,#5055ca)}
+    #syncState[data-state="busy"]::before {
+      width:10px;height:10px;background:transparent;border:2px solid var(--ui-line);
+      border-top-color:var(--ui-accent);border-right-color:var(--ui-accent);
+    }
+    @media (prefers-reduced-motion:no-preference) {
+      #syncState[data-state="busy"]::before {animation:syncSpin .8s linear infinite}
+      #list button {transition:background-color 100ms ease}
+    }
+    @keyframes syncSpin {to {transform:rotate(360deg)}}
     #syncState[data-state="error"]::before {background:#c13a46}
     #syncDetails {display:grid; grid-template-columns:auto 1fr; gap:5px 14px; padding:10px 12px; border-radius:8px; background:var(--ui-rail,#f5f7fc); font-size:12px; margin:0 0 10px}
     #syncDetails dt {color:var(--ui-muted,#616e89)}
@@ -240,8 +248,8 @@
     }
     #list > [data-key] { position: relative; }
     #list .active > button:first-child {
-      background: var(--ui-active, #e2e8ff);
-      box-shadow: inset 3px 0 var(--ui-accent, #5963d8);
+      background: color-mix(in srgb, var(--ui-active) 65%, var(--ui-rail));
+      box-shadow: inset 2px 0 var(--ui-accent);
     }
     .hidePreview.hideDate #list > div[data-key] > button:first-child {
       padding-block: 7px;
@@ -357,7 +365,6 @@
     #documentation button {font-size:13px;white-space:normal}
     #guideRail h2 {overflow-wrap:anywhere;margin:0 10px 22px;font-size:18px}
     #guideContent p {margin:0 0 16px;font-size:14px;line-height:1.65;overflow-wrap:anywhere}
-    #guideContent section {overflow:auto}
     #documentation code {background:var(--ui-rail,#f3f5fc);padding:1px 4px;border-radius:4px}
     #linkDialog {width:min(420px,92vw)}
     #linkDialog h2 {margin:0 0 18px}
@@ -983,7 +990,7 @@
       overflow-x: auto;
       padding: 1px 3px;
     }
-    #chips button,
+    #chips > span,
     :is(#suggestions, #searchTags) span {
       display: inline-flex;
       align-items: center;
@@ -1000,7 +1007,7 @@
       background: var(--ui-active, #dce2fc);
     }
     :is(#suggestions, #searchTags) span:before,
-    #chips button:before {
+    #chips > span:before {
       content: '';
       flex: none;
       width: 14px;
@@ -1241,9 +1248,12 @@
     #actionToast {position:fixed;bottom:60px;left:50%;transform:translateX(-50%);z-index:60;
       border-radius:10px;background:var(--ui-text);color:var(--ui-paper);font:500 13px system-ui;
       padding:8px 14px;pointer-events:none;box-shadow:0 3px 16px #14233c20}
+    #notifications {
+      position:fixed; right:18px; bottom:44px; z-index:1000;
+      display:grid; gap:6px; width:min(340px,80vw);pointer-events:none;
+    }
     #syncToast {
-      position:fixed; right:18px; bottom:44px; z-index:1000; pointer-events:none;
-      width:min(320px,80vw); padding:12px 16px; border-radius:10px; font-size:13px;
+      padding:12px 16px; border-radius:10px; font-size:13px;
       background:var(--ui-paper,white); color:var(--ui-text,#242942);
       border:1px solid var(--ui-line,#dce2ef); box-shadow:0 5px 22px #13235319;
     }
@@ -1265,7 +1275,6 @@
     #s3Fields .s3Actions {display:flex;gap:6px;flex-wrap:wrap}
     #s3Fields small {display:block;margin-top:6px;color:var(--ui-muted,#616e89)}
     #s3Fields[aria-busy="true"] {opacity:.75}
-    #preferences:has(#syncPanel:not([hidden])) {height:min(600px,92vh)}
     #backupDialog {width:min(550px,94vw);max-height:92vh;overflow:auto;padding:0 24px 24px}
     #backupDialog > header {display:flex;align-items:center;justify-content:space-between;
       position:sticky;top:0;z-index:1;background:var(--ui-paper,#fff);padding:16px 0 8px}
@@ -1304,7 +1313,7 @@
     #preferences[open] {
       display: grid;
       grid-template-columns: 192px minmax(0, 1fr);
-      height: min(424px, 92vh);
+      height: min(600px, 92vh);
     }
     :is(#prefRail, #guideRail) {
       padding: 24px 12px;
@@ -1340,16 +1349,21 @@
     }
     :is(#prefContent, #guideContent) section { flex: 1; }
     :is(#prefContent, #guideContent) h3 { font-size: 19px; margin: 0 32px 8px 0; }
+    :is(#preferences #prefContent, #documentation #guideContent) {padding-top:0; scroll-padding-top:56px;}
+    :is(#prefContent, #guideContent) section > h3 {
+      position:sticky; top:0; z-index:2; margin:0;
+      padding:24px 36px 8px 0; background:var(--ui-paper, white);
+    }
     #prefContent #toolbarHint {margin:8px 0 16px}
     #prefContent p { color: var(--ui-muted, #616e89); margin: 0 0 20px; font-size: 13px; }
-    :is(#prefContent, #guideContent) :is(#prefClose, #guideClose) { position: absolute; right: 14px; top: 12px; }
-    :is(#prefContent, #guideContent) :is(#prefClose, #guideClose):hover { background: var(--ui-hover, #ecf0fb); }
+    :is(#preferences > #prefClose, #documentation > #guideClose) { position: absolute; z-index: 3; right: 14px; top: 12px; }
+    :is(#preferences > #prefClose, #documentation > #guideClose):hover { background: var(--ui-hover, #ecf0fb); }
     #preferences footer { border-top: 1px solid var(--ui-line, #edf0f6); padding-top: 14px; }
     #updatesDialog {width:min(460px,92vw);text-align:center}
     #aboutIcon {display:block;margin:0 auto 10px}
     #updatesTitle {margin:0;font-size:20px}
     #updatesDialog p {margin:5px 0 0;color:var(--ui-muted,#616e89);font-size:13px}
-    #closeUpdates {margin-right:auto}
+    #updateActions {justify-content:center}
     #updateActions button {font-size:13px;padding:7px 10px}
     #updateStatus:empty {display:none}
     #updateActions {margin-top:20px}
@@ -1499,6 +1513,8 @@
       stroke-linecap: round;
       stroke-width: 1.8;
     }
+    #edit img[data-rounded] {border-radius:14px}
+    #edit img[data-shadow] {box-shadow:0 3px 12px #10193138,0 1px 3px #10193120}
     #edit img[data-border],
     #imageFrame {
       border-radius: 8px;
@@ -1776,7 +1792,16 @@
     #edit div[data-flow='true']:focus-visible {
       outline: 1px dashed var(--ui-focus, #808bdb);
     }
-    #modal:has(#codeEditor) { width: min(780px, 94vw); }
+    #modal[open]:has(#codeEditor) {
+      display:flex; flex-direction:column;
+      width:min(1024px,92vw); height:clamp(420px,78vh,760px); max-height:90vh; padding:20px;
+    }
+    #modal:has(#codeEditor) h2 {margin:0 0 14px}
+    #modal:has(#codeEditor) #fields {
+      display:flex; flex-direction:column; flex:1; min-height:140px;
+    }
+    #modal:has(#codeEditor) header {flex:none}
+    #codeLanguage {flex-wrap:wrap}
     #codeLanguage {
       display: flex;
       align-items: center;
@@ -1789,7 +1814,7 @@
     #codeDetection { color: var(--ui-strong, #5055a5); font-size: 13px; }
     #codeEditor {
       position: relative;
-      height: clamp(160px, 46vh, 480px);
+      flex:1; min-height:90px;
       margin-bottom: 16px;
       background: var(--ui-rail, #f6f8fc);
       border: 1px solid var(--ui-line, #dce2ef);
@@ -1823,13 +1848,14 @@
     }
     #source::placeholder { -webkit-text-fill-color: #77819b; }
     #source::selection { background: #788afa45; }
-    #modal[open]:has(#diagramEditor) {
+    #modal[open]:is([data-kind="drawing"],[data-kind="mermaid"]) {
+      width:96vw; height:94vh; max-height:94vh; gap:12px; padding:14px;
+    }
+    #modal[open][data-kind="mermaid"] {
       display:grid; grid-template-columns:minmax(0,1fr) auto;
-      align-items:center; gap:16px; padding:20px 22px;
-      width:min(1100px,96vw); max-height:94vh;
+      align-items:center; grid-template-rows:auto minmax(200px,1fr) auto;
       --diagram-line:var(--ui-line,#dce2ef);
       --diagram-muted:var(--ui-muted,#526080);
-      --diagram-height:clamp(200px,calc(85vh - 194px),610px);
     }
     #modal:has(#diagramEditor) #fields {display:contents}
     #modal:has(#diagramEditor) h2 {margin:0;font-size:19px;letter-spacing:-.4px}
@@ -1847,6 +1873,7 @@
     }
     @media(max-width:790px) {
       #templatePicker {grid-column:1/-1}
+      #modal[open][data-kind="mermaid"] {grid-template-rows:auto auto minmax(200px,1fr) auto}
     }
     #diagramAuto {width:15px;height:15px;margin:0;accent-color:var(--ui-accent)}
     #diagramPreview {position:relative}
@@ -1863,7 +1890,7 @@
     #nodeColors > div button:hover {outline:2px solid var(--ui-focus)}
     #diagramEditor {
       grid-column:1/-1;display:grid;grid-template-columns:var(--source-size,43fr) 14px minmax(0,57fr);
-      height:calc(var(--diagram-height) + 44px);
+      align-self:stretch;min-height:0;grid-template-rows:minmax(0,1fr);
       color:var(--diagram-muted);
     }
     #diagramSplit {display:grid;place-items:center;cursor:col-resize;touch-action:none;user-select:none}
@@ -1954,14 +1981,13 @@
       cursor: pointer;
     }
     @media (max-width: 680px) {
-      #modal[open]:has(#diagramEditor) {--diagram-height:max(270px,52vh);padding:14px;gap:10px}
+      #modal[open][data-kind="mermaid"] {grid-template-rows:auto auto minmax(300px,1fr) auto auto;gap:10px}
       #modal:has(#diagramEditor) h2 {grid-column:1/-1}
       #diagramStatus {grid-column:1/-1}
       #modal:has(#diagramEditor) > header {grid-column:1/-1}
     }
     #modal[open][data-kind="drawing"] {
       display:grid; grid-template-columns:auto 1fr auto; grid-template-rows:auto 1fr;
-      width:96vw; height:94vh; max-height:94vh; gap:12px; padding:14px;
     }
     #modal[data-kind="drawing"] h2 {margin:0;align-self:center;font-size:19px}
     #modal[data-kind="drawing"] #fields {display:contents}
@@ -2079,9 +2105,7 @@
     :root[data-theme="rose"] :is(#search, #list > div > button:first-child, #overview dl div) {
       border-radius: 14px;
     }
-    :root[data-theme="ocean"] #list .active > button:first-child {
-      box-shadow: inset 4px 0 var(--ui-accent);
-    }
+
     #theme {
       border: 0;
       padding: 0;
@@ -2133,9 +2157,65 @@
       #preferences footer { flex-wrap: wrap; }
     }
     #theme label:has(:focus-visible) { outline: 2px dashed var(--ui-accent); outline-offset: 3px; }
+    #chips > span {flex:none;gap:2px;padding:0 2px 0 6px}
+    #imageLayout button {flex:none}
+    #imageLayout button[hidden] {display:none}
+    #chips > span button {background:transparent;border:0;font:inherit;padding:4px 3px;color:inherit}
+    #chips > span button:hover {background:var(--ui-active);color:var(--ui-strong)}
+    #chips > span .removeTag {min-width:20px;color:var(--ui-muted)}
+    #chips:empty {display:none}
+    #edit table tr:hover > :is(td,th) {
+      background-image:linear-gradient(color-mix(in srgb,var(--ui-accent) 6%,transparent) 0 100%);
+    }
+    #diagramZoom #exportSVG {padding-inline:6px;font-size:12px}
+    #modal[open].maximized:is([data-kind="drawing"],[data-kind="mermaid"]) {
+      width:100vw;height:100vh;max-width:100vw;max-height:100vh;padding:6px;border-radius:0;gap:6px;
+    }
+    .expandEditor {display:grid;place-items:center;padding:5px;flex:none;color:inherit}
+    #modal[data-kind="drawing"] .drawingOptions {flex-wrap:wrap}
+    #errorToasts {pointer-events:auto;
+      max-height:40vh;overflow:auto;border-radius:12px}
+    #errorToasts > div {display:flex;align-items:center;gap:10px;padding:10px 12px;
+      background:var(--ui-paper);color:var(--ui-text);border:1px solid var(--ui-line);
+      border-left:3px solid #cb5353;border-radius:10px;overflow-wrap:anywhere;font-size:13px}
+    #errorToasts button {margin-left:auto;border:0;padding:3px 7px}
+    #errorToasts:empty {display:none}
+    dialog:not(.unlock) {border-radius:14px}
+    dialog:not(.unlock) h2 {font-size:19px;line-height:1.3}
+    dialog button:is(#guideClose,#prefClose,#closeTrash,#fileClose,#previewClose,#closeUpdates,#closeBackup,.dialogClose) {
+      display:grid;place-items:center;width:30px;min-width:30px;height:30px;
+      padding:0;border:0;border-radius:8px;background:transparent;color:var(--ui-muted);
+      font:20px/1 system-ui;
+    }
+    dialog button:is(#closeTrash,#closeUpdates,.dialogClose) {position:absolute;top:12px;right:14px;z-index:3}
+    #closeBackup {margin-right:-10px}
+    #modal.maximized > .dialogClose {top:6px;right:6px}
+    #modal[data-kind="drawing"] .drawingOptions {min-width:0}
+    #modal:has(#diagramEditor) #templatePicker {max-width:calc(100% - 36px)}
+    #templatePicker button:disabled, #diagramZoom button:disabled {cursor:default}
+    dialog button:disabled {box-shadow:none}
+    #preferences #prefClose, #documentation #guideClose {padding:0}
+    @media(max-width:760px) {
+      #modal[open][data-kind="drawing"] {grid-template-columns:1fr auto;grid-template-rows:auto auto 1fr;gap:6px}
+      #modal[data-kind="drawing"] .drawingOptions {grid-area:2/1/3/-1;justify-content:start}
+      #modal[data-kind="drawing"] #boardFrame {grid-area:3/1/4/-1}
+    }
+    dialog:has(> .dialogClose) > h2, #linkHeading {padding-right:32px}
+    #modal:has(#diagramEditor) #templatePicker,#modal[data-kind="drawing"] header {margin-right:36px}
+    #modal:has(#diagramEditor) h2 {padding-right:0}
+    button:is([aria-pressed="true"],[aria-selected="true"]):enabled:not(.primary) {
+      color:var(--ui-strong);background-color:var(--ui-active)
+    }
+    dialog button:is([aria-label^="Close"],.dialogClose):enabled:hover {background:var(--ui-hover);color:var(--ui-text)}
+    :is(button, #searchBox, #winActions, #selectionTools, #imageLayout, #bar, #noteMenu, #stylePanel) svg {
+      stroke-width:1.75 !important;stroke-linejoin:round;stroke-linecap:round;
+    }
   </style>
   <div id="actionToast" role="status" hidden></div>
-  <div id="syncToast" hidden role="status"><span id="syncLabel"></span><progress id="syncMeter" aria-label="Sync progress"></progress></div>
+  <div id="notifications">
+    <div id="errorToasts" aria-live="assertive"></div>
+    <div id="syncToast" hidden role="status"><span id="syncLabel"></span><progress id="syncMeter" aria-label="Sync progress"></progress></div>
+  </div>
   <div id="winActions" hidden>
     <select id="winFile" aria-label="File">
       <option value="">File</option>
@@ -2426,6 +2506,7 @@
           <path d="M18 15v7m-3.5-3.5h7" />
         </svg>
       </button>
+      <div id="chips"></div>
       <div id="tagEntry">
         <input
           id="tags"
@@ -2441,7 +2522,6 @@
           placeholder="Type to add…"
         />
       </div>
-      <div id="chips"></div>
       <span id="noteStats" hidden></span>
       <div id="suggestions" role="listbox" aria-label="Existing tags" hidden></div>
     </div>
@@ -2502,6 +2582,15 @@
       <button id="mediaReset" title="Reset size" aria-label="Reset size">
         <svg viewBox="0 0 24 20"><path d="M4 2v6h6M4 8a8 8 0 1 1 1 7"/></svg>
       </button>
+      <button id="diagramExport" title="Export SVG" aria-label="Export SVG" hidden>
+        <svg viewBox="0 0 24 20"><path d="M12 1v12m-5-5 5 5 5-5M4 13v5h16v-5"/></svg>
+      </button>
+      <button id="imageRounded" title="Rounded corners" aria-label="Rounded corners" aria-pressed="false">
+        <svg viewBox="0 0 24 20"><path d="M4 18v-7a9 9 0 0 1 9-9h7M4 2h1m14 15h1" stroke-linecap="round"/></svg>
+      </button>
+      <button id="imageShadow" title="Drop shadow" aria-label="Drop shadow" aria-pressed="false">
+        <svg viewBox="0 0 24 20"><rect x="3" y="2" width="14" height="12" rx="2"/><path d="M8 18h11a2 2 0 0 0 2-2V7"/></svg>
+      </button>
       <button id="imageBorder" title="Toggle border" aria-label="Show border" aria-pressed="false">
         <svg viewBox="0 0 24 20" aria-hidden="true">
           <rect x="3" y="2.5" width="18" height="15" rx="2"/>
@@ -2559,7 +2648,7 @@
     <p id="aboutBuild" hidden></p>
     <output id="updateStatus" aria-live="polite"></output>
     <div id="updateActions">
-      <button id="closeUpdates" autofocus>Close</button>
+      <button id="closeUpdates" aria-label="Close About" autofocus>×</button>
       <button class="primary" id="checkUpdate">Check for Updates…</button>
       <button class="primary" id="downloadUpdate" hidden>Update and Restart</button>
     </div>
@@ -2594,8 +2683,8 @@
         </button>
       </div>
     </div>
+    <button id="prefClose" aria-label="Close settings">×</button>
     <div id="prefContent">
-      <button id="prefClose" aria-label="Close settings">×</button>
       <section id="appearancePanel" role="tabpanel" aria-labelledby="appearanceTab">
         <h3 id="appearanceHeading">Appearance</h3>
         <p>Choose a theme for all Nevernote windows. System follows your device appearance.</p>
@@ -2877,8 +2966,8 @@
         <button id="guideTab6" role="tab" aria-controls="guidePanel6" aria-selected="false" tabindex="-1">Backups and recovery</button>
       </div>
     </div>
+    <button id="guideClose" aria-label="Close documentation">×</button>
     <div id="guideContent">
-      <button id="guideClose" aria-label="Close documentation">×</button>
       <section id="guidePanel0" role="tabpanel" aria-labelledby="guideTab0" tabindex="0">
         <h3>Getting started</h3>
         <p>Use Cmd on macOS and Ctrl on Windows for the shortcuts below.</p>

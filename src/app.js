@@ -20,7 +20,7 @@ import { setupFind } from './find-note.js';
 import { formatReply } from './format-code.js';
 import { importMarkdown } from './markdown-import.js';
 import { tableTools } from './tables.js';
-import { prepareFlow, diagramDialog, refreshDiagrams, editorHTML } from './mermaid-editor.js';
+import { exportDiagram, prepareFlow, diagramDialog, refreshDiagrams, editorHTML } from './mermaid-editor.js';
 import { matchesTags, parseSearch, searchResult } from './search.js';
 import { imageResize, imageCaret } from './images.js';
 import { setupBackup } from './backup.js';
@@ -132,7 +132,14 @@ const live = () =>
     .filter((k) => !notes[k].deleted)
     .sort((a, b) => notes[b].time - notes[a].time);
 const existingTags = () => live().map((k) => notes[k].tags);
-const tagEditor = createTags(existingTags, save);
+window.searchByTag = tag => {
+  if (standalone) return send('searchTag', { tag });
+  noteFind.clearResult();
+  $('search').value = tagQuery(tag);
+  focusSearch();
+  render();
+};
+const tagEditor = createTags(existingTags, save, window.searchByTag);
 function openNote(key) {
   send('openNote', { id: key, title: notes[key].title || 'Untitled' });
 }
@@ -374,7 +381,7 @@ window.createNote = () => {
 $('newNote').onclick = window.createNote;
 imageCaret(edit);
 const { clearImage, selectedDrawing } = imageResize(edit, save, target =>
-  target.matches('[data-flow]') ? flowDialog(target) : previewImage(target), dialog);
+  target.matches('[data-flow]') ? flowDialog(target) : previewImage(target), dialog, chart => exportDiagram(chart, send));
 const dateFormat = new Intl.DateTimeFormat('en-US', {
   month: 'short',
   day: 'numeric',
@@ -432,9 +439,7 @@ function showOverview(refreshList = true) {
     select(key);
     revealCurrentNote();
   }, label => {
-    showSidebar(true);
-    $('search').value = tagQuery(label);
-    render();
+    window.searchByTag(label);
   });
   if (refreshList) render();
 }
@@ -730,7 +735,10 @@ window.receive = ({ error, data, op, request, security, busy, generation }) => {
   if (error) {
     if (op === 'load') vaultUI(op, data, error);
     if (ready) document.body.inert = false;
-    status.textContent = error;
+    if (ready && op !== 'load') {
+      status.textContent = '';
+      toast(error, true);
+    } else status.textContent = error;
     return;
   }
   if (op === 'noteIndex') {
@@ -861,6 +869,16 @@ function dialog(label, fields, action, button = 'Insert', kind = '') {
   modal.showModal();
 }
 $('cancel').onclick = () => modal.close();
+for (const cancelId of ['cancel','purgeCancel','cancelExport','linkCancel']) {
+  const cancel = $(cancelId);
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.className = 'dialogClose';
+  close.textContent = '×';
+  close.setAttribute('aria-label', 'Close dialog');
+  close.onclick = () => cancel.click();
+  cancel.closest('dialog').append(close);
+}
 function confirmDelete(key) {
   dialog(
     'Move “' + (notes[key].title || 'Untitled') + '” to Trash?',
@@ -1337,14 +1355,15 @@ function flowDialog(chart) {
       const previous = chart.querySelector('img');
       const image = box.querySelector('img');
       if (previous?.style.width) image.style.width = previous.style.width;
-      if (previous?.hasAttribute('data-border')) image.setAttribute('data-border', '');
+      for (const attr of ['data-border','data-rounded','data-shadow'])
+        if (previous?.hasAttribute(attr)) image.setAttribute(attr, '');
       if (chart.dataset.wrap) box.dataset.wrap = chart.dataset.wrap;
       chart.replaceWith(box);
       range = null;
       save();
       box.focus({ preventScroll: true });
     }
-  }, prefs);
+  }, prefs, send);
 }
 $('flow').onclick = () => flowDialog();
 edit.addEventListener('keydown', (e) => {

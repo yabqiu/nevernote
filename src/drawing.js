@@ -1,3 +1,4 @@
+import { setupMaximize } from './maximize.js';
 import packed from './drawing-assets.js';
 
 // The iframe has its own CSS scope. Mirror only the app palette.
@@ -61,6 +62,7 @@ export async function drawingDialog(image, dialog, commit) {
   paper.onchange = () => frame.contentWindow.setPaper(paper.value === 'auto' ? 'transparent' : color.value);
   color.oninput = () => frame.contentWindow.setPaper(color.value);
   const modal = frame.closest('dialog');
+  setupMaximize(modal.querySelector('.drawingOptions'), 'expandDrawing', 'drawing');
   const ok = document.getElementById('ok');
   const observer = new MutationObserver(() => {
     if (frame.isConnected) frame.contentWindow.setBoardTheme(applyPalette(frame.contentDocument));

@@ -282,6 +282,7 @@ pub fn run(default_path: PathBuf) {
     let mut timer: Option<(Instant, Duration, Value)> = None;
     let mut progress: Option<Value> = None;
     let mut new_note_on_load = None;
+    let mut tag_on_load = None;
     let mut overview = (std::collections::HashSet::<String>::new(), None::<i64>);
     let schedule = |due: Option<Instant>| {
         let next = due.map(|d| {
@@ -1120,6 +1121,24 @@ pub fn run(default_path: PathBuf) {
                     }
                     return;
                 }
+                if op == "searchTag" {
+                    let Some(tag) = msg["tag"].as_str() else { return };
+                    let script = format!("window.searchByTag?.({})", json!(tag));
+                    if let Some(main) = views.values().find(|v| v.note.is_none()) {
+                        main.reveal();
+                        let _ = main.web.evaluate_script(&script);
+                    } else {
+                        let title = catalog.as_ref().map(|c| c.title(&path)).unwrap_or_else(|| "Nevernote".into());
+                        match View::create(palette, &memory, target, proxy.clone(), None, &title) {
+                            Ok(main) => {
+                                tag_on_load = Some((main.window.id(), script));
+                                views.insert(main.window.id(), main);
+                            }
+                            Err(e) => { database_alert("Cannot open window", &e, false); }
+                        }
+                    }
+                    return;
+                }
                 if op == "openNote" {
                     if pending.is_some() { return; }
                     let Some(key) = msg["id"].as_str() else {
@@ -1195,6 +1214,13 @@ pub fn run(default_path: PathBuf) {
         };
         if let Some(view) = views.get(&id) {
             view.receive(&reply);
+            if reply["op"] == "load" && reply["error"].is_null()
+                && tag_on_load.as_ref().is_some_and(|(window, _)| *window == id)
+            {
+                if let Some((_, script)) = tag_on_load.take() {
+                    let _ = view.web.evaluate_script(&script);
+                }
+            }
             if new_note_on_load == Some(id) && reply["op"] == "load" {
                 new_note_on_load = None;
                 if reply["error"].is_null() {
@@ -1584,7 +1610,8 @@ fn save_attachment(msg: &Value) -> Result<(), Box<dyn std::error::Error>> {
         use objc2_foundation::{MainThreadMarker, NSString};
         let panel = NSSavePanel::savePanel(MainThreadMarker::new().unwrap());
         panel.setNameFieldStringValue(&NSString::from_str(name));
-        panel.setMessage(Some(&NSString::from_str("Save attachment to a new file")));
+        let prompt = if name == "Diagram.svg" { "Export diagram to a new SVG file" } else { "Save attachment to a new file" };
+        panel.setMessage(Some(&NSString::from_str(prompt)));
         if panel.runModal() != NSModalResponseOK {
             return Ok(());
         }

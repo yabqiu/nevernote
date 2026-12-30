@@ -1,3 +1,4 @@
+import { confirmation } from './feedback.js';
 const $ = (id) => document.getElementById(id);
 const defaults = {
   theme: 'indigo',
@@ -168,7 +169,7 @@ export function preferences(send, render, sync, restoreSidebar) {
         restoreSidebar(sidebar);
         apply(data);
       }
-      else status.textContent = 'Saved locally';
+      else confirmation(status, 'Saved locally');
     },
   };
 }

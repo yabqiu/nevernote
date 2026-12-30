@@ -1,16 +1,23 @@
 import { toast } from './feedback.js';
 // Keep resize controls outside contenteditable so notes store only size and wrapping.
-export function imageResize(edit, save, openMedia, dialog) {
+export function imageResize(edit, save, openMedia, dialog, exportSVG) {
   const frame = document.getElementById('imageFrame');
   const grip = document.getElementById('imageGrip');
   const label = document.getElementById('imageDimensions');
   const layout = document.getElementById('imageLayout');
-  const border = document.getElementById('imageBorder');
+  const effects = {imageBorder:'data-border', imageRounded:'data-rounded', imageShadow:'data-shadow'};
+  const download = document.getElementById('diagramExport');
+  download.onclick = async () => {
+    if (!image || !item.matches('[data-flow]')) return;
+    try { await exportSVG(item); }
+    catch { toast('Could not export the diagram. Check the Mermaid source.', true); }
+  };
   layout.onmousedown = (e) => e.preventDefault();
   layout.onclick = (e) => {
     const button = e.target.closest('button');
-    if (image && button === border) {
-      image.toggleAttribute('data-border');
+    const effect = effects[button?.id];
+    if (image && effect) {
+      image.toggleAttribute(effect);
       position();
       save();
       return;
@@ -115,7 +122,8 @@ export function imageResize(edit, save, openMedia, dialog) {
     opposite.style.cursor = rightDiagram ? 'nwse-resize' : 'nesw-resize';
     opposite.dataset.direction = rightDiagram ? 'se' : 'sw';
     grip.dataset.direction = rightDiagram ? 'sw' : 'se';
-    border.setAttribute('aria-pressed', String(image.hasAttribute('data-border')));
+    for (const [id, attr] of Object.entries(effects))
+      document.getElementById(id).setAttribute('aria-pressed', String(image.hasAttribute(attr)));
     for (const button of layout.querySelectorAll('[data-wrap]'))
       button.setAttribute(
         'aria-pressed',
@@ -137,7 +145,7 @@ export function imageResize(edit, save, openMedia, dialog) {
     image = e.target;
     item = image.closest('[data-flow],[data-photo]') || image;
     const diagram = item.matches('[data-flow]');
-    large.hidden = !diagram;
+    download.hidden = large.hidden = !diagram;
     caption.hidden = diagram;
     layout.style.maxWidth = edit.clientWidth + 'px';
     open.title = diagram ? 'Edit Mermaid diagram' : 'Preview image';

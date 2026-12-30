@@ -81,7 +81,7 @@ export function codeView(edit, populate, change, copy) {
     if (pre !== block) return;
     button.className = copied ? 'copied' : 'failed';
     button.title = copied ? 'Copied' : 'Copy failed';
-    if (copied) toast('Code copied');
+    if (!copied) toast('Could not copy code.', true);
     timer = setTimeout(reset,1400);
   };
 

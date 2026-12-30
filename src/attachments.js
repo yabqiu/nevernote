@@ -48,13 +48,13 @@ export function setupAttachments(edit, currentNote, send, insert) {
     if (block && edit.contains(block)) range.setStartAfter(block);
     range.collapse(true);
     return (files) => {
-      if (!files) return toast('Cannot read attachments. Drop up to 32 MB at a time.');
+      if (!files) return toast('Cannot read attachments. Drop up to 32 MB at a time.', true);
       if (
         note !== currentNote() ||
         !edit.contains(range.startContainer) ||
         document.querySelector('dialog[open]')
       )
-        return toast('Note changed. Drop the files again.');
+        return toast('Note changed. Drop the files again.', true);
       const box = document.createElement('div');
       for (const { name, data } of files) {
         if (data.startsWith('data:image/')) {

@@ -28,9 +28,10 @@ export function noteStats(edit, output) {
         for (const part of segmenter.segment(clean)) if (part.isWordLike) words++;
       } else words = clean.match(/\p{Script=Han}|[\p{L}\p{N}]+/gu)?.length || 0;
       const minutes = Math.ceil(words / 200);
-      text = count(words, 'word') + (words ? ' · ' + minutes + ' min read' : '');
+      text = count(words, 'word') + (words ? ' · ' + minutes + ' min' : '');
       output.title = [count(words,'word'), count(Array.from(clean).length,'character'),
-        count(clean ? clean.split(/\n+/).length : 0,'paragraph'), 'Estimated at 200 words per minute'].join('\n');
+        count(edit.querySelectorAll('p,li,h1,h2,h3,blockquote,pre,div:not([data-flow])').length || (clean ? 1 : 0),'paragraph'),
+        count(edit.querySelectorAll('img').length,'image'), 'Estimated at 200 words per minute'].join('\n');
       display();
     }
     if (immediate && body.length < 5000) update();

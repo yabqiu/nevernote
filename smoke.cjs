@@ -219,15 +219,18 @@ const { chromium } = require('playwright'),
     await p.waitForSelector('#state');
     assert.equal(await p.innerText('#state'), 'Saving…');
     await p.evaluate(() => receive({op:'save',error:'Save failed'}));
-    assert.equal(await p.innerText('#state'), 'Save failed');
+    assert.match(await p.innerText('#errorToasts'), /Save failed/);
     await p.evaluate(() => receive({op:'save'}));
+    assert(await p.isVisible('#errorToasts button'));
+    await p.click('#errorToasts button');
+    assert(await p.isHidden('#errorToasts'));
     assert(await p.isHidden('#state'));
     await p.click('#title');
     const titleTop = (await p.locator('#title').boundingBox()).y;
     const paneBox = await p.locator('#notePane').boundingBox();
     const topBox = await p.locator('#noteTop').boundingBox();
     assert.deepEqual([topBox.x-paneBox.x,topBox.y-paneBox.y,topBox.height,titleTop-topBox.y-topBox.height],[16,10,36,10]);
-    for (const target of ['#title', '#tags', '#search']) {
+    for (const target of ['#title', '#pickTag', '#search']) {
       await p.click('#edit');
       await p.waitForSelector('#bar:not([hidden])');
       assert(await p.isHidden('#noteDates'));
@@ -241,7 +244,7 @@ const { chromium } = require('playwright'),
     }
     assert.equal(await p.innerText('#searchHint'),process.env.NEVERNOTE_WINDOWS_UI ? 'Ctrl+Shift+F' : '⇧⌘F');
     await p.fill('#edit','Two words');
-    await p.waitForFunction(()=>document.getElementById('noteStats').textContent === '2 words · 1 min read');
+    await p.waitForFunction(()=>document.getElementById('noteStats').textContent === '2 words · 1 min');
     await p.evaluate(()=>getSelection().selectAllChildren(document.getElementById('edit')));
     await p.waitForFunction(()=>document.getElementById('noteStats').textContent === '9 characters selected');
     await p.click('#title');
@@ -286,6 +289,7 @@ const { chromium } = require('playwright'),
       const field = p.locator(selector);
       assert.equal(await field.getAttribute('autocapitalize'), 'off');
       assert.equal(await field.getAttribute('autocorrect'), 'off');
+      if (selector === '#tags') await p.click('#pickTag');
       await field.fill('');
       await field.pressSequentially('abc');
       assert.equal(
@@ -320,7 +324,7 @@ const { chromium } = require('playwright'),
     assert.equal(await p.inputValue('#title'), 'Title');
     await p.keyboard.press('Meta+a');
     await p.keyboard.press('Meta+c');
-    await p.click('#tags');
+    await p.click('#pickTag');
     await p.keyboard.press('Meta+v');
     assert.equal(await p.inputValue('#tags'), 'Title');
     await p.keyboard.press('Meta+a');
@@ -333,6 +337,7 @@ const { chromium } = require('playwright'),
     const editedRow = await p.locator('#list .active').elementHandle();
     await p.fill('#title', 'First');
     assert.equal(await editedRow.evaluate(row=>row.querySelector('b').textContent),'First');
+    await p.click('#pickTag');
     await p.fill('#tags', 'Dev, test');
     await p.fill('#edit', '中文内容');
     assert(await editedRow.evaluate(row=>row.isConnected && row.querySelector('small').textContent==='中文内容'));
@@ -349,27 +354,31 @@ const { chromium } = require('playwright'),
     assert(await p.evaluate(() => document.activeElement.id === 'title'));
     assert.equal(await p.inputValue('#title'), '');
     await p.fill('#title', 'Second');
+    assert(await p.isHidden('#tags'));
     await p.click('#pickTag');
     const menu = await p.locator('#suggestions').boundingBox();
     const footer = await p.locator('#tagRow').boundingBox();
     assert(menu.y + menu.height <= footer.y + 1);
     assert(footer.y > (await p.locator('#edit').boundingBox()).y);
     await p.click('#suggestions button:has-text("Dev")');
-    assert.equal(await p.innerText('#chips button'), 'Dev ×');
-    await p.click('#chips button');
+    assert.equal(await p.innerText('#chips button:first-child'), 'Dev');
+    await p.click('#chips button:first-child');
+    assert.equal(await p.inputValue('#search'), '#Dev');
+    await p.click('#clearSearch');
+    await p.click('#chips .removeTag');
     await p.fill('#tags', 'de');
     await p.keyboard.press('ArrowDown');
     await p.keyboard.press('Enter');
-    assert.equal(await p.innerText('#chips button'), 'Dev ×');
+    assert.equal(await p.innerText('#chips button:first-child'), 'Dev');
     await p.fill('#tags', 'DEV');
     await p.keyboard.press('Enter');
-    assert.equal(await p.locator('#chips button').count(), 1);
-    await p.click('#chips button');
+    assert.equal(await p.locator('#chips > span').count(), 1);
+    await p.click('#chips .removeTag');
     await p.fill('#tags', '项目 笔记');
     await p.keyboard.press('Enter');
-    assert.equal(await p.locator('#chips button').count(), 1);
+    assert.equal(await p.locator('#chips > span').count(), 1);
     await p.keyboard.press('Backspace');
-    assert.equal(await p.locator('#chips button').count(), 0);
+    assert.equal(await p.locator('#chips > span').count(), 0);
     await p.fill(
       '#edit',
       'Developer guide ' + 'a'.repeat(140) + '文字 前后 ' + 'b'.repeat(100) + '更多文字 <img> C++',
@@ -1571,8 +1580,11 @@ const { chromium } = require('playwright'),
     assert.equal(await p.locator('#preferences [role=tabpanel]:visible').count(),1);
     const normalViewport = p.viewportSize();
     await p.setViewportSize({width:620,height:480});
+    const closePosition = await p.locator('#prefClose').boundingBox();
     for (const category of ['appearance','list','import','sync','editor']) {
       await p.click('#' + category + 'Tab');
+      await p.locator('#prefContent').evaluate(el => el.scrollTop = el.scrollHeight);
+      assert.deepEqual(await p.locator('#prefClose').boundingBox(), closePosition);
       assert(await p.locator('#prefContent').evaluate(el => el.scrollWidth <= el.clientWidth));
       assert(await p.locator('#prefRail').evaluate(el => el.scrollWidth <= el.clientWidth));
     }
@@ -1730,6 +1742,8 @@ const { chromium } = require('playwright'),
     await p.click('#prefClose');
     await p.evaluate(()=>receive({op:'s3Progress',data:{stage:'Uploading',done:1,total:3}}));
     assert(await p.isVisible('#syncToast'));
+    assert.equal(await p.getAttribute('#syncState','data-state'),'busy');
+    assert.equal(await p.locator('#syncState').evaluate(el=>getComputedStyle(el,'::before').animationName),'syncSpin');
     await p.evaluate(()=>receive({op:'s3Done',data:{uploaded:3,downloaded:0}}));
     await p.evaluate(()=>receive({op:'s3Done',data:{uploaded:0,downloaded:0,deletionsSent:1,deletionsReceived:0}}));
     assert.equal(await p.innerText('#syncLabel'),'Synced · Deletions: 1 sent, 0 received');
@@ -1896,6 +1910,12 @@ const { chromium } = require('playwright'),
       }, mode);
       assert(aligned);
     }
+    await p.click('#imageRounded');
+    await p.click('#imageShadow');
+    assert.equal(await img.evaluate(el=>getComputedStyle(el).borderRadius),'14px');
+    assert.notEqual(await img.evaluate(el=>getComputedStyle(el).boxShadow),'none');
+    await p.click('#imageRounded');
+    await p.click('#imageShadow');
     await p.click('#imageBorder');
     await p.evaluate(() => window.createNote());
     await p.click('#list b:text-is("Image test")');
@@ -2070,6 +2090,10 @@ const { chromium } = require('playwright'),
     if (!await p.isVisible('#drawing')) await p.click('#moreTools');
     await p.click('#drawing');
     await p.waitForSelector('#drawingPaper:enabled');
+    await p.click('#expandDrawing');
+    assert.equal((await p.locator('#modal').boundingBox()).width,p.viewportSize().width);
+    await p.click('#expandDrawing');
+    assert.equal(await p.getAttribute('#expandDrawing','aria-pressed'),'false');
     assert.equal(await p.innerText('#ok'), 'Update');
     assert.equal(await p.inputValue('#drawingPaper'), 'auto');
     await p.selectOption('#drawingPaper','custom');
@@ -2125,6 +2149,14 @@ const { chromium } = require('playwright'),
     await p.fill('#steps',initialFlow);
     await waitDiagram();
     const diagramDivider = p.locator('#diagramSplit');
+    const normalDiagram = await p.locator('#modal').boundingBox();
+    const originalShare = await diagramDivider.getAttribute('aria-valuenow');
+    await p.click('#expandDiagram');
+    assert.equal((await p.locator('#modal').boundingBox()).width,p.viewportSize().width);
+    assert.equal(await p.inputValue('#steps'),initialFlow);
+    await p.click('#expandDiagram');
+    assert.deepEqual(await p.locator('#modal').boundingBox(),normalDiagram);
+    assert.equal(await diagramDivider.getAttribute('aria-valuenow'),originalShare);
     const splitBox = await diagramDivider.boundingBox();
     const splitX = splitBox.x + splitBox.width / 2, splitY = splitBox.y + 60;
     await p.mouse.move(splitX,splitY);
@@ -2248,6 +2280,11 @@ const { chromium } = require('playwright'),
     await p.hover('#title');
     assert(await p.isVisible('#imageLayout'));
     assert.equal(await p.getAttribute('#mediaOpen','aria-label'),'Edit Mermaid diagram');
+    await p.click('#diagramExport');
+    await p.waitForFunction(()=>window.attachment?.name==='Diagram.svg');
+    const svgData = await p.evaluate(()=>atob(window.attachment.data.split(',')[1]));
+    assert.match(svgData,/<svg/);
+    assert.match(svgData,/background-color:\s*transparent/);
     await p.click('#diagramLarge');
     await p.waitForSelector('#imagePreview[open]');
     await p.click('#previewActual');
@@ -2699,7 +2736,7 @@ const { chromium } = require('playwright'),
     await p.click('#edit');
     await p.keyboard.type('Previous selection');
     await importFile('---\nsource: https://example.org/story?a=1&b=2#intro\ncreated: June 12, 2024 10:52 PM\n---\n**Example**');
-    assert.equal(await p.innerText('#chips button'), 'Evernote ×');
+    assert.equal(await p.innerText('#chips button:first-child'), 'Evernote');
     assert.equal(await p.inputValue('#title'),'Reading');
     assert(await p.locator('#modifiedAt').evaluate(el => el.parentElement.hidden));
     assert.match(await p.innerText('#createdAt'),/2024/);
@@ -2711,11 +2748,11 @@ const { chromium } = require('playwright'),
     assert.equal(await p.innerText('#edit > p:last-child'), 'Source: ' + origin);
     assert.equal(await p.getAttribute('#edit > p:last-child a','href'),origin);
     await importFile('---\ntitle: Test import\ncreated: 2020-12-23\nupdated: 2024-06-13T03:52:00Z\ntags:\n - Books\n - C++\n---\n# Heading','books, Evernote');
-    assert.equal(await p.locator('#chips button').count(),3);
+    assert.equal(await p.locator('#chips > span').count(),3);
     assert.equal(await p.innerText('#edit h1'),'Heading');
     assert.equal(await p.getAttribute('#modifiedAt','datetime'),'2024-06-13T03:52:00.000Z');
     await importFile('No metadata', '');
-    assert.equal(await p.locator('#chips button').count(), 0);
+    assert.equal(await p.locator('#chips > span').count(), 0);
     assert.equal(await p.innerText('#createdAt'),'Unknown');
     assert(await p.locator('#modifiedAt').evaluate(el => el.parentElement.hidden));
     assert.equal(await p.locator('#list b:text-is("Reading")').count(),2);
@@ -2831,7 +2868,7 @@ const { chromium } = require('playwright'),
     await p.click('#ok');
     assert.equal(await p.inputValue('#title'),'Replacement');
     assert.equal(await p.locator('#edit img').getAttribute('src'),png);
-    assert.equal(await p.innerText('#chips button'),'My notes ×');
+    assert.equal(await p.innerText('#chips button:first-child'),'My notes');
     await p.evaluate(() => {
       const data = Object.fromEntries(Array.from({length:80}, (_,i)=>['n'+i,{
         title:'Note '+i, text:'Body', html:'<p>Body</p>', time:100+i, tags:''

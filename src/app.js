@@ -439,6 +439,15 @@ function showOverview(refreshList = true) {
   if (refreshList) render();
 }
 let noteFade;
+let editBaseline;
+function bodyHTML() {
+  return editorHTML(edit).replaceAll('</code>\u200b', '</code>');
+}
+function rememberOriginal() {
+  editBaseline = {
+    id, note: notes[id], title: $('title').value, tags: tagEditor.value(), html: bodyHTML(),
+  };
+}
 function select(k, refresh = true) {
   noteFind.clearResult();
   const switching = id && id !== k && !$('notePane').hidden;
@@ -459,6 +468,7 @@ function select(k, refresh = true) {
   $('blocks').hidden = true;
   // Older releases stored rendered HTML alongside optional Markdown.
   edit.innerHTML = sanitize(n.html || marked.parse(n.markdown || ''));
+  rememberOriginal();
   refreshDiagrams();
   updateStats(n.text ?? edit.innerText, true);
   edit.scrollTop = 0;
@@ -634,12 +644,23 @@ function save(event) {
     title: $('title').value,
     tags: tagEditor.value(),
     text: titleOnly ? previous.text : edit.innerText.replaceAll(String.fromCharCode(8203), ''),
-    html: titleOnly ? previous.html : editorHTML(edit).replaceAll('</code>\u200b', '</code>'),
+    html: titleOnly ? previous.html : bodyHTML(),
     time: Date.now(),
   };
-  if (!titleOnly) updateStats(notes[id].text);
+  // Compare the rendered version, then restore the exact stored record, including
+  // imported metadata and the original modification time.
+  const base = editBaseline;
+  const next = notes[id];
+  const reverted = base?.id === id && next.title === base.title && next.tags === base.tags &&
+    (next.html === base.html || (titleOnly && next.html === base.note.html) ||
+      (!base.html && next.html === '<br>'));
+  if (reverted) {
+    notes[id] = base.note;
+    if (previous === base.note && event?.type === 'input') return;
+  }
+  if (!titleOnly) updateStats(notes[id].text ?? edit.innerText);
   showDates(notes[id]);
-  send('save', { notes: { [id]: notes[id] } });
+  send('save', { notes: { [id]: notes[id] }, reverted });
   refreshEditedRow(id, previous);
 }
 window.noteChanges = (changes) => {
@@ -693,6 +714,8 @@ window.receive = ({ error, data, op, request, security, busy, generation }) => {
   if (op === 'updateResult') return updateResult(data, error);
   if (op === 'backupStatus') return backup.receive({data,error,busy});
   if (op === 'exportResult') return exportReply({data,error});
+  if (op === 's3Done' && !error && id && notes[id] && !$('notePane').hidden) rememberOriginal();
+  if (op === 's3Log' && !data.title) data.title = notes[data.id]?.title;
   if (op?.startsWith('vault') || op?.startsWith('s3')) return vaultUI(op, data, error, security);
   if (op === 'formatCode') return formatReply(request, data, error);
   if (op === 'preferences' || op === 'setPreferences') {
@@ -1227,12 +1250,15 @@ function insertImage(file) {
   };
   r.readAsDataURL(file);
 }
-function replaceCode(existing, language, source) {
+function replaceCode(existing, language, source, limit = existing?.dataset.codeLimit) {
   const pre = document.createElement('pre');
   highlightCode(pre, language, source);
+  if (limit) pre.dataset.codeLimit = limit;
   if (!existing) return insert(pre.outerHTML);
   if (!edit.contains(existing)) return;
   range = document.createRange();
+  if (limit) existing.dataset.codeLimit = limit;
+  else delete existing.dataset.codeLimit;
   // Replacing the entire pre can merge its final line with the next paragraph.
   // Select just the old code as an atomic node. Blink also needs a temporary
   // sibling to keep the pre from being removed when its only child is replaced.
@@ -1262,15 +1288,23 @@ $('code').onclick = () => {
     existing ? 'Edit code block' : 'Highlighted code',
     `<div id="codeLanguage"><select id="lang" aria-label="Language"></select>
       <button type="button" id="formatCode" title="Format code (⇧⌥F)" aria-keyshortcuts="Shift+Alt+F">Format</button>
-      <output id="codeDetection" aria-live="polite"></output></div>
+      <output id="codeDetection" aria-live="polite"></output>
+      <label id="blockLimitLabel">Max lines (0 = all)
+        <input id="blockLimit" type="number" min="0" step="1" title="Leave blank to follow Settings">
+      </label></div>
       <div id="codeEditor">
         <pre id="codePreview" aria-hidden="true"></pre>
         <textarea id="source" aria-label="Code" placeholder="Paste code here" spellcheck="false" wrap="off"></textarea>
       </div>`,
-    () => replaceCode(existing, resolveLanguage(), $('source').value),
+    () => replaceCode(existing, resolveLanguage(), $('source').value, limit.value),
     existing ? 'Update' : 'Insert',
   );
+  const limit = $('blockLimit');
+  limit.placeholder = 'Default · ' + (+$('codeLimit').value || 'All');
+  limit.value = existing?.dataset.codeLimit || '';
   const resolveLanguage = setupCodeEditor(existing);
+  const submit = $('ok').onclick;
+  $('ok').onclick = () => { if (limit.reportValidity()) submit(); };
 };
 function draw(image) {
   clearImage();

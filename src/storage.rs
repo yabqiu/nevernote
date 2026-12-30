@@ -131,6 +131,29 @@ fn put(db: &Connection, id: &str, n: &Value) -> Result<()> {
     }
     Ok(())
 }
+fn stored_digest(db: &Connection, id: &str) -> Result<Option<String>> {
+    use rusqlite::OptionalExtension;
+    let current = db
+        .query_row("SELECT modified,payload FROM notes WHERE id=?", [id], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+        })
+        .optional()?;
+    Ok(if let Some((time, payload)) = current {
+        let mut refs = db.prepare(
+            "SELECT position,hash FROM note_files WHERE note=? ORDER BY position DESC",
+        )?;
+        let parts = refs
+            .query_map([id], |r| {
+                Ok((r.get::<_, usize>(0)?, r.get::<_, String>(1)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Some(crate::s3::record_digest(
+            &json!({"time":time,"payload":payload,"refs":parts}),
+        )?)
+    } else {
+        None
+    })
+}
 fn load(db: &Connection) -> Result<Value> {
     load_notes(db, None)
 }
@@ -661,6 +684,18 @@ impl Store {
             })?)
     }
 
+    pub fn matches_sync_base(&self, id: &str) -> Result<bool> {
+        use rusqlite::OptionalExtension;
+        let db = self.0.as_ref().ok_or("Database locked")?;
+        if !db.table_exists(None, "s3_base")? {
+            return Ok(false);
+        }
+        let base: Option<String> = db
+            .query_row("SELECT digest FROM s3_base WHERE id=?", [id], |r| r.get(0))
+            .optional()?;
+        Ok(base.is_some() && base == stored_digest(db, id)?)
+    }
+
     pub fn sync_overview(&mut self) -> Result<(std::collections::HashSet<String>, Option<i64>)> {
         if self.1.is_none() {
             return Ok(Default::default());
@@ -847,27 +882,7 @@ impl Store {
         for (id, n) in out.changes.as_object().ok_or("Missing updates")? {
             // A keystroke during network I/O invalidates this note's snapshot.
             // Keep its old baseline so the next sync can resolve the concurrent edit.
-            use rusqlite::OptionalExtension;
-            let current = tx
-                .query_row("SELECT modified,payload FROM notes WHERE id=?", [id], |r| {
-                    Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
-                })
-                .optional()?;
-            let actual = if let Some((time, payload)) = current {
-                let mut refs = tx.prepare(
-                    "SELECT position,hash FROM note_files WHERE note=? ORDER BY position DESC",
-                )?;
-                let parts = refs
-                    .query_map([id], |r| {
-                        Ok((r.get::<_, usize>(0)?, r.get::<_, String>(1)?))
-                    })?
-                    .collect::<rusqlite::Result<Vec<_>>>()?;
-                Some(crate::s3::record_digest(
-                    &json!({"time":time,"payload":payload,"refs":parts}),
-                )?)
-            } else {
-                None
-            };
+            let actual = stored_digest(&tx, id)?;
             if actual.as_ref() != out.expected.get(id) {
                 out.base.remove(id);
                 continue;

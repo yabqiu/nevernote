@@ -6,6 +6,7 @@ const defaults = {
   showDate: true,
   showStats: true,
   codeSize: '14',
+  codeLimit: '20',
   codeNumbers: false,
   wrapCode: true,
   toolbarMode: 'auto',
@@ -56,9 +57,11 @@ export function preferences(send, render, sync, restoreSidebar) {
         choice.checked = true;
         applyTheme(choice.value);
       } else if (el.type === 'checkbox') el.checked = typeof value === 'boolean' ? value : fallback;
+      else if (el.type === 'number') el.value = /^\d+$/.test(value) && Number.isSafeInteger(+value) ? value : fallback;
       else if (el.type === 'text') el.value = typeof value === 'string' ? value : fallback;
       else el.value = Array.from(el.options).some((o) => o.value === value) ? value : fallback;
     }
+    $('notePane').dataset.codeLimit = $('codeLimit').value;
     $('notePane').classList.toggle('codeNumbers', $('codeNumbers').checked);
     $('notePane').classList.toggle('noCodeWrap', !$('wrapCode').checked);
     const mode = $('toolbarMode').value;
@@ -117,7 +120,12 @@ export function preferences(send, render, sync, restoreSidebar) {
       $('size').value = size;
     }
   }
-  panel.onchange = e => { if (!e.target.closest('#securityPanel,#syncPanel')) save(); };
+  panel.onchange = e => {
+    if (e.target.closest('#securityPanel,#syncPanel')) return;
+    if (e.target.id === 'codeLimit' && (!e.target.value || !e.target.validity.valid))
+      e.target.value = $('notePane').dataset.codeLimit;
+    save();
+  };
   panel.addEventListener('close', () => {
     if ($('defaultImportTags').value !== importTags) save();
   });

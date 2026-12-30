@@ -14,6 +14,8 @@ On macOS, use the system menu bar. On Windows, use the menus at the top of the w
 - **Insert** adds links, tables, images, checkboxes, code blocks, Excalidraw drawings, Mermaid diagrams and horizontal rules.
 - **View** opens the overview and searches, toggles the sidebar or formatting bar, and switches full screen on or off. The formatting bar setting applies to the current window while it is open.
 
+Set **Maximum code lines** in **Settings → Editor** (default 20). Double-click a code block to override the limit. Leave **Max lines** blank to inherit the global setting or enter 0 to show all lines. The expand button shows the hidden line count. Copy always includes the full block.
+
 ## Editor shortcuts
 
 In the note body, use Command on macOS or Ctrl on Windows with the keys below. Formatting applies to the selection or to the next text you type.

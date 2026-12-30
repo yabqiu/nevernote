@@ -1,8 +1,12 @@
+import { codeFolds } from './code-folds.js';
 import { toast } from './feedback.js';
 // View-only controls and gutters stay outside the note and its undo stack.
 export function codeView(edit, populate, change, copy) {
   const $ = id => document.getElementById(id);
   const tools = $('codeTools'), button = $('copyCode'), select = $('codeLabel');
+  const collapse = tools.querySelector('.codeCollapse');
+  collapse.onmousedown = e => e.preventDefault();
+  collapse.onclick = () => folds.control(block)?.click();
   const gutter = $('lineGutter');
   const pane = $('notePane');
   let block, timer, frame;
@@ -12,6 +16,7 @@ export function codeView(edit, populate, change, copy) {
     button.title = 'Copy code';
   }
   function hide() {
+    select.picker?.close();
     block = null;
     tools.hidden = true;
     reset();
@@ -19,17 +24,25 @@ export function codeView(edit, populate, change, copy) {
   function position() {
     if (!block || !edit.contains(block)) return hide();
     const rect = block.getBoundingClientRect(), area = edit.getBoundingClientRect();
-    const top = Math.max(rect.top,area.top) + 7;
+    const top = Math.max(rect.top,area.top) + Math.min(7, Math.max(0,(rect.height-28)/2));
     const right = Math.min(rect.right,area.left + edit.clientWidth) - 7;
     const available = right - Math.max(rect.left,area.left) - 7;
     if (available < 40 || top + 28 > Math.min(rect.bottom, area.bottom)) return hide();
+    const control = folds.control(block);
+    collapse.hidden = !control;
+    if (control) {
+      const expanded = control.getAttribute('aria-expanded');
+      collapse.title = expanded === 'true' ? 'Collapse code block' : 'Expand code block';
+      collapse.setAttribute('aria-label', collapse.title);
+      collapse.setAttribute('aria-expanded', expanded);
+    }
     tools.style.right = innerWidth - right + 'px';
     tools.style.maxWidth = available + 'px';
     tools.style.top = top + 'px';
     tools.hidden = false;
   }
   function hover(e) {
-    if (tools.contains(e.target)) return;
+    if (select.picker || tools.contains(e.target)) return;
     const pre = e.target.closest('pre');
     if (!pre || !edit.contains(pre)) return hide();
     if (pre === block) return;
@@ -72,12 +85,14 @@ export function codeView(edit, populate, change, copy) {
     timer = setTimeout(reset,1400);
   };
 
+  const folds = codeFolds(edit, pane, schedule);
   function schedule() {
-    if (!frame && (block || gutter.childElementCount || pane.classList.contains('codeNumbers')))
+    if (!frame)
       frame = requestAnimationFrame(draw);
   }
   function draw() {
     frame = 0;
+    folds.draw();
     if (block) position();
     gutter.replaceChildren();
     if (pane.hidden || !pane.classList.contains('codeNumbers')) return;
@@ -127,10 +142,10 @@ export function codeView(edit, populate, change, copy) {
     }
     gutter.append(output);
   }
-  new MutationObserver(schedule).observe(pane,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['class','hidden','style']});
+  new MutationObserver(schedule).observe(pane,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['class','hidden','style','data-code-limit']});
   new MutationObserver(schedule).observe(document.documentElement,{attributeFilter:['style']});
   new ResizeObserver(schedule).observe(edit);
-  edit.addEventListener('scroll',schedule,true);
+  edit.addEventListener('scroll',()=>{ select.picker?.close(); schedule(); },true);
   edit.addEventListener('load',schedule,true);
   window.addEventListener('resize',schedule);
 }

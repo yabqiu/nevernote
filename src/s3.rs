@@ -497,6 +497,7 @@ fn fetch(s: &dyn Objects, c: &Aes256Gcm, name: &Value) -> Result<Vec<u8>> {
 pub fn record_digest(note: &Value) -> Result<String> {
     Ok(digest(&serde_json::to_vec(note)?))
 }
+type SyncLog<'a> = dyn Fn(&str, &str, &str) + 'a;
 type Progress<'a> = dyn Fn(&str, usize, usize, Deletions) + 'a;
 pub fn run(
     config: Value,
@@ -504,6 +505,7 @@ pub fn run(
     v: Option<Vault>,
     credentials: &Value,
     progress: &Progress<'_>,
+    log: &SyncLog<'_>,
 ) -> Result<Outcome> {
     let known_bucket = local.known_target;
     let r2 = config["provider"] == "r2";
@@ -520,9 +522,9 @@ pub fn run(
     // Saved AWS credentials may belong to the open vault, but restore must
     // always unlock the remote vault independently, with no local notes.
     if credentials["op"] == "s3Restore" {
-        return sync_with_progress(&s, Snapshot::default(), None, credentials, progress);
+        return sync_with_progress(&s, Snapshot::default(), None, credentials, progress, log);
     }
-    sync_with_progress(&s, local, v, credentials, progress)
+    sync_with_progress(&s, local, v, credentials, progress, log)
 }
 #[cfg(test)]
 fn sync(
@@ -531,7 +533,7 @@ fn sync(
     v: Option<Vault>,
     credentials: &Value,
 ) -> Result<Outcome> {
-    sync_with_progress(s, local, v, credentials, &|_, _, _, _| {})
+    sync_with_progress(s, local, v, credentials, &|_, _, _, _| {}, &|_, _, _| {})
 }
 fn inflate(
     s: &dyn Objects,
@@ -595,11 +597,12 @@ fn sync_with_progress(
     v: Option<Vault>,
     credentials: &Value,
     progress: &Progress<'_>,
+    log: &SyncLog<'_>,
 ) -> Result<Outcome> {
-    match sync_once(s, &local, v.clone(), credentials, progress) {
+    match sync_once(s, &local, v.clone(), credentials, progress, log) {
         Err(e) if e.is::<ManifestChanged>() => {
             progress("Rechecking remote changes", 0, 0, Deletions::default());
-            sync_once(s, &local, v, credentials, progress)
+            sync_once(s, &local, v, credentials, progress, log)
         }
         result => result,
     }
@@ -610,6 +613,7 @@ fn sync_once(
     v: Option<Vault>,
     credentials: &Value,
     progress: &Progress<'_>,
+    log: &SyncLog<'_>,
 ) -> Result<Outcome> {
     progress("Checking S3", 0, 0, Deletions::default());
     let mut etag = None;
@@ -690,11 +694,17 @@ fn sync_once(
     let mut deletions = Deletions::default();
     for (done, (id, here, push, conflict)) in tasks.into_iter().enumerate() {
         let id = &id;
+        let record_action = |action: &str, key: &str, note: &Value| {
+            let title = note["title"].as_str().unwrap_or("").trim();
+            log(action, key, title);
+        };
         if push {
             let payload = local.notes[id]["payload"]
                 .as_str()
                 .ok_or("Missing payload")?;
-            let deleted = serde_json::from_str::<Value>(payload)?["deleted"] == true;
+            let note: Value = serde_json::from_str(payload)?;
+            let deleted = note["deleted"] == true;
+            record_action(if deleted { "Sending deletion" } else { "Uploading" }, id, &note);
             let stage = if deleted {
                 "Sending deletion to S3"
             } else {
@@ -709,6 +719,7 @@ fn sync_once(
             }
             continue;
         }
+        log(if conflict { "Checking conflict" } else { "Downloading" }, id, "");
         progress(
             if conflict {
                 "Checking conflict"
@@ -730,6 +741,7 @@ fn sync_once(
             return Err("Revision mismatch".into());
         }
         let remote_note = inflate(s, &c, &index, local, &record)?;
+        record_action(if remote_note["deleted"] == true { "Receiving deletion" } else { "Downloaded" }, id, &remote_note);
         if let Some(hash) = here.as_ref() {
             expected.insert(id.clone(), hash.clone());
         }
@@ -741,6 +753,7 @@ fn sync_once(
                 && local_note["trashedAt"].is_null()
                 && !remote_note["trashedAt"].is_null()
             {
+                record_action("Sending deletion", id, &local_note);
                 progress("Sending deletion to S3", done, total, deletions);
                 upload(s, &c, &mut index, local, id, &local.notes[id])?;
                 deletions.sent += 1;
@@ -748,6 +761,7 @@ fn sync_once(
             }
             // Keep a deletion on the original ID. The edited content remains visible as a copy.
             if !local_deleted || remote_note["deleted"] != true {
+                record_action("Preserving both versions", id, &remote_note);
                 progress("Preserving both versions", done, total, deletions);
                 let (mut copy, hash) = if local_deleted {
                     (remote_note.clone(), &remote_digest)
@@ -765,11 +779,13 @@ fn sync_once(
                     refs.reverse();
                     let compact = json!({"time":copy["time"],"payload":payload,"refs":refs});
                     upload(s, &c, &mut index, local, &copy_id, &compact)?;
+                    record_action("Uploaded conflict copy", &copy_id, &copy);
                     changes[&copy_id] = copy;
                     conflicts += 1;
                     uploaded += 1;
                 }
                 if local_deleted {
+                    record_action("Sending deletion", id, &remote_note);
                     progress("Sending deletion to S3", done, total, deletions);
                     upload(s, &c, &mut index, local, id, &local.notes[id])?;
                     deletions.sent += 1;
@@ -1108,17 +1124,28 @@ mod tests {
         run(&mut a, &pa)?;
         run(&mut b, &pb)?;
         let edit = |text: &str, time: i64| json!({"op":"save","notes":{"n":{"title":"Title","text":text,"time":time,"html":format!("{} data:image/png;base64,YWJj",text),"tags":"dev"}}});
+        a.handle(&edit("start ", 11), &pa)?;
+        assert!(!a.matches_sync_base("n")?);
+        a.handle(&init, &pa)?;
+        assert!(a.matches_sync_base("n")?);
+        assert!(a.sync_overview()?.0.is_empty());
         a.handle(&edit("first", 20), &pa)?;
         b.handle(&edit("second", 20), &pb)?;
         run(&mut a, &pa)?;
         let stages = RefCell::new(vec![]);
+        let details = RefCell::new(vec![]);
         let out = sync_with_progress(
             &Race(&bucket, std::cell::Cell::new(false)),
             b.snapshot()?,
             b.1.clone(),
             &Value::Null,
             &|stage, n, total, _| stages.borrow_mut().push((stage.to_owned(), n, total)),
+            &|action, id, title| details.borrow_mut().push((action.to_owned(), id.to_owned(), title.to_owned())),
         )?;
+        assert!(details.borrow().iter().any(|(action, id, title)|
+            action == "Downloaded" && id == "n" && title == "Title"));
+        assert!(details.borrow().iter().any(|(action, id, title)|
+            action == "Uploaded conflict copy" && id.starts_with("conflict-") && title == "Title (Conflict copy)"));
         assert_eq!(out.conflicts, 1);
         assert!(
             stages
@@ -1228,6 +1255,7 @@ mod tests {
                 db.1.clone(),
                 &Value::Null,
                 &|stage, _, _, counts| events.borrow_mut().push((stage.to_owned(), counts)),
+                &|_, _, _| {},
             )?;
             assert_eq!(out.deletions, expected);
             assert_eq!(out.uploaded, 0);

@@ -15,6 +15,9 @@ use tao::{
 #[cfg(target_os = "macos")]
 #[path = "editor_menu.rs"]
 mod editor_menu;
+#[cfg(target_os = "macos")]
+#[path = "input_source.rs"]
+mod input_source;
 
 struct PendingInstall {
     source: WindowId,
@@ -30,6 +33,7 @@ enum Message {
     AutoSync,
     BackupDone(PathBuf, Result<(), String>),
     SyncProgress(Value),
+    SyncLog(Value),
     S3Done(bool, Value, Result<crate::s3::Outcome, String>),
     Database(DatabaseAction),
     Request(WindowId, Value),
@@ -48,6 +52,8 @@ enum Message {
 struct View {
     #[cfg(target_os = "macos")]
     menu_state: Value,
+    #[cfg(target_os = "macos")]
+    picker_input: Option<input_source::PickerInput>,
     export: Option<tempfile::TempDir>,
     export_folder: Option<PathBuf>,
     web: wry::WebView,
@@ -195,6 +201,8 @@ impl View {
             note,
             #[cfg(target_os = "macos")]
             menu_state: Value::Null,
+            #[cfg(target_os = "macos")]
+            picker_input: None,
             export: None,
             export_folder: None,
         })
@@ -339,6 +347,12 @@ pub fn run(default_path: PathBuf) {
                 }
             }
             #[cfg(target_os = "macos")]
+            if matches!(event, WindowEvent::Focused(false) | WindowEvent::CloseRequested) {
+                if let Some(view) = views.get_mut(window_id) {
+                    view.picker_input = None;
+                }
+            }
+            #[cfg(target_os = "macos")]
             if matches!(event, WindowEvent::Focused(true)) {
                 if let Some(view) = views.get(window_id) {
                     editor_menu.update(&view.menu_state);
@@ -404,6 +418,7 @@ pub fn run(default_path: PathBuf) {
             }
             return;
         }
+        let mut reverted = false;
         let (id, reply, changes) = match event {
             #[cfg(target_os = "macos")]
             Event::NewEvents(tao::event::StartCause::Init) => return set_dock_icon(),
@@ -600,6 +615,12 @@ pub fn run(default_path: PathBuf) {
                 }
                 return;
             }
+            Event::UserEvent(Message::SyncLog(entry)) => {
+                if let Some(main) = views.values().find(|v| v.note.is_none()) {
+                    main.receive(&entry);
+                }
+                return;
+            }
             Event::UserEvent(Message::SyncProgress(update))=>{
                 for view in views.values(){view.receive(&update)}
                 progress=Some(update);
@@ -682,6 +703,16 @@ pub fn run(default_path: PathBuf) {
                 let operation = msg["op"].clone();
                 let op = operation.as_str().unwrap_or_default();
 
+                #[cfg(target_os = "macos")]
+                if op == "languagePicker" {
+                    let view = views.get_mut(&id).unwrap();
+                    if msg["open"] != true {
+                        view.picker_input = None;
+                    } else if view.window.is_focused() && view.picker_input.is_none() {
+                        view.picker_input = input_source::PickerInput::begin();
+                    }
+                    return;
+                }
                 #[cfg(target_os = "macos")]
                 if op == "editorMenuState" {
                     let view = views.get_mut(&id).unwrap();
@@ -960,7 +991,7 @@ pub fn run(default_path: PathBuf) {
                         if !restoring && store.1.is_none() {
                             return Err("Enable encryption before syncing.".into());
                         }
-                        let preparing=json!({"op":"s3Progress","data":{"stage":"Preparing notes","done":0,"total":0}});
+                        let preparing=json!({"op":"s3Progress","data":{"start":true,"stage":"Preparing notes","done":0,"total":0}});
                         for view in views.values(){view.receive(&preparing)}
                         let local = if restoring { crate::s3::Snapshot::default() } else { store.snapshot_for(&cfg)? };
                         if cfg["auth"] == "keys" && !restoring {
@@ -999,7 +1030,13 @@ pub fn run(default_path: PathBuf) {
                                         let _=proxy.send_event(Message::SyncProgress(json!({"op":"s3Progress","data":{"stage":stage,"done":done,"total":total,"deletionsSent":deletions.sent,"deletionsReceived":deletions.received}})));
                                     }
                                 };
-                                let result=crate::s3::run(cfg.clone(),local,v,&msg,&report).map_err(|e|e.to_string());
+                                let log = |action: &str, id: &str, title: &str| {
+                                    let title: String = title.chars().take(160).collect();
+                                    let _ = proxy.send_event(Message::SyncLog(json!({
+                                        "op":"s3Log","data":{"action":action,"id":id,"title":title}
+                                    })));
+                                };
+                                let result=crate::s3::run(cfg.clone(),local,v,&msg,&report,&log).map_err(|e|e.to_string());
                                 let _ = proxy.send_event(Message::S3Done(separate, cfg, result));
                             });
                         }
@@ -1141,6 +1178,7 @@ pub fn run(default_path: PathBuf) {
                         id,
                         json!({"op":op,"data":data}),
                         if op == "save" {
+                            reverted = msg["reverted"] == true;
                             msg["notes"].take()
                         } else {
                             Value::Null
@@ -1172,7 +1210,15 @@ pub fn run(default_path: PathBuf) {
                     if backup_tick.is_none(){backup_tick=Some(Instant::now()+Duration::from_secs(5));}
                 },
                 Some("save") if store.1.is_some() => {
-                    if let Some(map)=changes.as_object(){ overview.0.extend(map.keys().cloned()); }
+                    if let Some(map) = changes.as_object() {
+                        for key in map.keys() {
+                            if reverted && store.matches_sync_base(key).unwrap_or(false) {
+                                overview.0.remove(key);
+                            } else {
+                                overview.0.insert(key.clone());
+                            }
+                        }
+                    }
                 }
                 _=>{}
             }

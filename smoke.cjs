@@ -212,6 +212,7 @@ const { chromium } = require('playwright'),
     await p.evaluate(() => {
       const post = window.ipc.postMessage;
       window.ipc.postMessage = () => {};
+      document.querySelector('#edit').append('x');
       document.querySelector('#edit').dispatchEvent(new Event('input'));
       window.ipc.postMessage = post;
     });
@@ -373,6 +374,15 @@ const { chromium } = require('playwright'),
       '#edit',
       'Developer guide ' + 'a'.repeat(140) + '文字 前后 ' + 'b'.repeat(100) + '更多文字 <img> C++',
     );
+    await p.click('#list b:text-is("First")');
+    const firstRecord = () => p.evaluate(() => Object.values(ipc.notes).find(n => n.title === 'First'));
+    const originalRecord = await firstRecord();
+    await p.click('#edit');
+    await p.keyboard.press('End');
+    await p.keyboard.press('Space');
+    assert.notDeepEqual(await firstRecord(), originalRecord);
+    await p.keyboard.press('Backspace');
+    assert.deepEqual(await firstRecord(), originalRecord);
     await p.fill('#search', '文字');
     assert.equal(await p.locator('.snippets mark').count(), 1);
     assert.equal(await p.locator('.snippets button').count(), 1);
@@ -660,7 +670,7 @@ const { chromium } = require('playwright'),
     assert(await p.isHidden('#codeTools'));
     assert.deepEqual(await p.locator('#edit pre').boundingBox(),codeBox);
     await p.hover('#edit pre');
-    assert.equal(await p.locator('#foldCode').count(),0);
+    assert.equal(await p.locator('#codeFolds button').count(),0);
     const fullSource = await p.textContent('#edit pre');
     assert.equal(await p.locator('#codeLabel option[value="php-template"]').count(),0);
     for (const name of ['Dockerfile','CMakeLists']) {
@@ -668,7 +678,12 @@ const { chromium } = require('playwright'),
       assert.equal(await p.textContent('#edit pre'),fullSource);
     }
     assert.equal(await p.textContent('#codeLabel option[value="plaintext"]'),'text');
-    await p.selectOption('#codeLabel','plaintext');
+    await p.click('#codeLabel');
+    assert.equal(await p.evaluate(() => document.querySelector('#edit pre').dispatchEvent(
+      new KeyboardEvent('keydown',{key:'Process',code:'KeyT',isComposing:true,bubbles:true,cancelable:true})
+    )),false);
+    await p.keyboard.type('ext',{delay:80});
+    assert.equal(await p.inputValue('#codeLabel'),'plaintext');
     assert(await p.isHidden('#modal'));
     assert.equal(await p.textContent('#edit pre code.language-plaintext'),fullSource);
     await p.selectOption('#codeLabel','java');
@@ -680,14 +695,75 @@ const { chromium } = require('playwright'),
       assert.equal(await p.locator(selector).evaluate(el=>getComputedStyle(el).fontSize),'18px');
     await p.waitForSelector('#source');
     assert.equal(await p.inputValue('#lang'),'java');
+    await p.click('#lang');
+    await p.keyboard.type('TeXt');
+    assert.equal(await p.inputValue('#lang'),'plaintext');
+    await p.click('#lang');
+    await p.keyboard.type('java');
+    assert.equal(await p.locator('.languagePicker input').count(),0);
+    assert.equal(await p.locator('#languageMatches').evaluate(el=>getComputedStyle(el).outlineStyle),'none');
+    assert.equal(await p.locator('#languageMatches [role=option]').count(),await p.locator('#lang option').count());
+    assert.equal(await p.innerText('#languageMatches [aria-selected=true]'),'java');
+    await p.keyboard.press('ArrowDown');
+    assert.equal(await p.innerText('#languageMatches [aria-selected=true]'),'javascript');
+    await p.keyboard.press('Escape');
+    assert.equal(await p.inputValue('#lang'),'plaintext');
     await p.click('#cancel');
     await p.evaluate(()=>window.openSettings());
     await p.click('#editorTab');
     assert.equal(await p.inputValue('#codeSize'),'18');
+    assert.equal(await p.inputValue('#codeLimit'),'20');
+    await p.fill('#codeLimit','5');
     await p.selectOption('#codeSize','14');
     await p.uncheck('#codeNumbers');
     await p.check('#wrapCode');
     await p.check('#showStats');
+    await p.click('#prefClose');
+    const fold = p.locator('#codeFolds button');
+    await fold.waitFor();
+    assert.equal(await fold.innerText(),'Show 10 more lines');
+    assert.equal(await p.evaluate(()=>window.ipc.prefs.codeLimit),'5');
+    await p.evaluate(() => Object.defineProperty(navigator,'clipboard',{
+      configurable:true, value:{writeText: async text => { window.copiedCode = text; }}
+    }));
+    await p.hover('#edit pre');
+    await p.click('#copyCode');
+    assert.equal(await p.evaluate(()=>window.copiedCode),fullSource);
+    await p.evaluate(()=>delete navigator.clipboard);
+    const foldedHeight = (await p.locator('#edit pre').boundingBox()).height;
+    await fold.click();
+    await p.waitForSelector('#codeFolds [aria-expanded=true]');
+    assert((await p.locator('#edit pre').boundingBox()).height > foldedHeight);
+    await p.hover('#edit pre');
+    const collapse = p.locator('#codeTools .codeCollapse');
+    const copyRect = await p.locator('#copyCode').boundingBox();
+    const collapseRect = await collapse.boundingBox();
+    assert(copyRect.x + copyRect.width <= collapseRect.x);
+    await p.hover('#title');
+    assert(await collapse.isHidden());
+    assert(await p.isHidden('#copyCode'));
+    assert(await fold.isVisible());
+    await p.hover('#edit pre');
+    await collapse.click();
+    await p.waitForSelector('#codeFolds [aria-expanded=false]');
+    assert.equal(await collapse.getAttribute('aria-label'),'Expand code block');
+    await collapse.click();
+    await p.waitForSelector('.codeCollapse[aria-expanded=true]');
+    await fold.click();
+    await p.waitForSelector('#codeFolds [aria-expanded=false]');
+    await p.dblclick('#edit pre');
+    assert.equal(await p.inputValue('#source'),fullSource);
+    await p.fill('#blockLimit','0');
+    await p.click('#ok');
+    await fold.waitFor({state:'detached'});
+    assert.equal(await p.getAttribute('#edit pre','data-code-limit'),'0');
+    await p.dblclick('#edit pre');
+    await p.fill('#blockLimit','3');
+    await p.click('#ok');
+    await p.waitForSelector('#codeFolds button:text-is("Show 12 more lines")');
+    assert.equal(await p.textContent('#edit pre'),fullSource);
+    await p.evaluate(()=>window.openSettings());
+    await p.fill('#codeLimit','20');
     await p.click('#prefClose');
     await p.fill('#edit','');
     await p.fill('#title','Block boundaries');
@@ -1638,6 +1714,9 @@ const { chromium } = require('playwright'),
     await p.selectOption('#syncInterval','5');
     assert.equal(await p.evaluate(()=>last.interval),'5');
     await p.evaluate(()=>receive({op:'s3Progress',data:{stage:'Downloading',done:2,total:5}}));
+    await p.evaluate(()=>receive({op:'s3Log',data:{action:'Downloaded',id:'note-42',title:'A <b>note</b>'}}));
+    assert.match(await p.textContent('#syncEntries'),/Downloaded · A <b>note<\/b> · ID note-42/);
+    assert.equal(await p.locator('#syncEntries b').count(),0);
     assert.equal(await p.locator('#s3Progress').evaluate(el=>el.position),0.4);
     assert(await p.isDisabled('#syncVault'));
     assert.match(await p.innerText('#s3Result'),/Downloading.*2 \/ 5/);

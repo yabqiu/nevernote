@@ -199,12 +199,32 @@ export function securityUI(send) {
     draft();
   };
   let hideTimer;
+  const entries = $('syncEntries');
+  const clock = new Intl.DateTimeFormat('en-GB', { timeStyle: 'medium' });
+  function logSync(message, failed = false) {
+    $('syncLog').hidden = false;
+    const follow = entries.scrollHeight - entries.scrollTop - entries.clientHeight < 12;
+    const row = document.createElement('div');
+    const time = document.createElement('time');
+    time.textContent = clock.format(new Date());
+    if (failed) row.setAttribute('data-error', '');
+    row.append(time, message);
+    entries.append(row);
+    if (entries.childElementCount > 5000) entries.firstElementChild.remove();
+    if (follow) entries.scrollTop = entries.scrollHeight;
+  }
+  $('syncLog').ontoggle = () => {
+    if ($('syncLog').open) entries.scrollTop = entries.scrollHeight;
+  };
   function deletionSummary({ deletionsSent = 0, deletionsReceived = 0 }) {
     if (!deletionsSent && !deletionsReceived) return '';
     return 'Deletions: ' + deletionsSent + ' sent, ' + deletionsReceived + ' received';
   }
   function showProgress(data) {
     const { stage, done, total } = data;
+    if (data.start) entries.replaceChildren();
+    if (!total || stage === 'Finalizing')
+      logSync(stage);
     clearTimeout(hideTimer);
     s3Busy(true);
     const progress = total ? stage + ' · ' + done + ' / ' + total + (total === 1 ? ' note' : ' notes') : stage + '…';
@@ -238,6 +258,7 @@ export function securityUI(send) {
       deletions,
       copies ? copies + ' conflict ' + (copies === 1 ? 'copy' : 'copies') + ' saved' : '',
     ].filter(Boolean).join(' · ');
+    logSync(error ? 'Sync failed · ' + error : 'Completed · ' + summary, !!error);
     $('s3Result').textContent = summary;
     $('syncLabel').textContent = error ? 'Sync failed · ' + error : 'Synced · ' + summary;
     for (const id of ['syncToast', 's3Result']) $(id).toggleAttribute('data-error', !!error);
@@ -346,6 +367,11 @@ export function securityUI(send) {
       ({lastSync,pending} = data);
       return renderStatus();
     }
+    if (op === 's3Log') {
+      const title = data.title || (data.action === 'Downloading' ? 'Remote note' : 'Untitled');
+      logSync(data.action + ' · ' + title + (data.id ? ' · ID ' + data.id : ''));
+      return;
+    }
     if (op === 's3Progress') {
       syncPhase = 'busy';
       showProgress(data);
@@ -427,6 +453,8 @@ export function securityUI(send) {
     }
     if (op === 'vaultStatus') return;
     if (op === 'vaultLocked') {
+      entries.replaceChildren();
+      $('syncLog').hidden = true;
       open('vaultUnlock');
       $('vaultError').textContent = error === 'Enter your master password.' ? '' : error;
       return;

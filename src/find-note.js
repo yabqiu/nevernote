@@ -1,3 +1,4 @@
+import { revealCode } from './code-folds.js';
 function matchRanges(edit, pattern, firstOnly = false) {
   const ranges = [];
   // Map visible text back to DOM ranges across inline formatting, without editing note HTML.
@@ -59,6 +60,7 @@ export function setupFind(edit) {
       return;
     }
     const match = hits[index];
+    revealCode(match.startContainer);
     if (CSS.highlights) CSS.highlights.set('note-current', new Highlight(match));
     if (!scroll) return;
     const box = edit.getBoundingClientRect(),
@@ -143,6 +145,7 @@ export function setupFind(edit) {
     close();
     const [hit] = matchRanges(edit, pattern, true);
     if (!hit) return;
+    revealCode(hit.startContainer);
     const box = edit.getBoundingClientRect();
     const rect = hit.getBoundingClientRect();
     const zoom = parseFloat(edit.style.zoom) || 1;

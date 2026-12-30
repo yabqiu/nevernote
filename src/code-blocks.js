@@ -1,3 +1,4 @@
+import { enableLanguagePicker } from './language-picker.js';
 import { indentCode } from './code-indent.js';
 import { codeView } from './code-view.js';
 import { terraform, isTerraform } from './terraform.js';
@@ -369,6 +370,7 @@ function languageOptions(select, language) {
   select.add(new Option('Auto-detect', 'auto'));
   for (const lang of languages) select.add(new Option(languageLabel(lang), lang));
   select.value = language;
+  enableLanguagePicker(select);
 }
 
 export function setupCodeEditor(existing) {
